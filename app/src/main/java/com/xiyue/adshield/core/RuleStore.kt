@@ -4,10 +4,17 @@ import android.content.Context
 import com.xiyue.adshield.rules.DomainSet
 import java.io.File
 
+enum class RuleAddResult {
+    SUCCESS,
+    INVALID_DOMAIN,
+    ALREADY_EXISTS,
+}
+
 object RuleStore {
 
     private const val BLOCK_FILE = "blocklist.txt"
     private const val ALLOW_FILE = "allowlist.txt"
+    private const val MAX_RULES = 50_000
 
     /** 内置种子规则：保证一开始就有东西可拦。 */
     private val SEED = listOf(
@@ -66,15 +73,31 @@ object RuleStore {
         val dir = ctx.filesDir
         val bf = File(dir, BLOCK_FILE)
         val af = File(dir, ALLOW_FILE)
-        if (bf.exists()) {
-            blockRaw = bf.readLines().filter { it.isNotBlank() }.toMutableList()
-        } else {
-            bf.writeText(SEED.joinToString("\n"))
-        }
-        if (af.exists()) {
-            allowRaw = af.readLines().filter { it.isNotBlank() }.toMutableList()
-        }
+        blockRaw = if (bf.exists()) readLinesSafe(bf) else SEED.toMutableList()
+        if (!bf.exists()) writeAtomic(bf, blockRaw)
+        allowRaw = if (af.exists()) readLinesSafe(af) else ArrayList()
         rebuild()
+    }
+
+    /** 文件读坏了不能让整个规则模块失效。 */
+    private fun readLinesSafe(file: File): MutableList<String> = try {
+        file.readLines().filter { DomainSet.normalize(it) != null }.toMutableList()
+    } catch (e: Exception) {
+        ArrayList()
+    }
+
+    /** 先写临时文件再改名，避免写到一半被杀进程留下半截规则。 */
+    private fun writeAtomic(file: File, lines: List<String>) {
+        try {
+            val tmp = File(file.parentFile, file.name + ".tmp")
+            tmp.writeText(lines.joinToString("\n"))
+            if (!tmp.renameTo(file)) {
+                file.writeText(lines.joinToString("\n"))
+                tmp.delete()
+            }
+        } catch (e: Exception) {
+            // 存储满了也别让规则模块炸掉
+        }
     }
 
     @Synchronized
@@ -88,34 +111,38 @@ object RuleStore {
         !allowed.contains(domain) && blocked.contains(domain)
 
     @Synchronized
-    fun addBlocked(ctx: Context, domain: String) {
-        val d = domain.trim()
-        if (d.isEmpty()) return
+    fun addBlocked(ctx: Context, input: String): RuleAddResult {
+        val d = DomainSet.normalize(input) ?: return RuleAddResult.INVALID_DOMAIN
+        if (blockRaw.any { it.equals(d, ignoreCase = true) }) return RuleAddResult.ALREADY_EXISTS
+        if (blockRaw.size >= MAX_RULES) return RuleAddResult.ALREADY_EXISTS
         blockRaw.add(d)
-        File(ctx.filesDir, BLOCK_FILE).writeText(blockRaw.joinToString("\n"))
+        writeAtomic(File(ctx.filesDir, BLOCK_FILE), blockRaw)
         rebuild()
+        return RuleAddResult.SUCCESS
     }
 
     @Synchronized
-    fun addAllowed(ctx: Context, domain: String) {
-        val d = domain.trim()
-        if (d.isEmpty()) return
+    fun addAllowed(ctx: Context, input: String): RuleAddResult {
+        val d = DomainSet.normalize(input) ?: return RuleAddResult.INVALID_DOMAIN
+        if (allowRaw.any { it.equals(d, ignoreCase = true) }) return RuleAddResult.ALREADY_EXISTS
+        if (allowRaw.size >= MAX_RULES) return RuleAddResult.ALREADY_EXISTS
         allowRaw.add(d)
-        File(ctx.filesDir, ALLOW_FILE).writeText(allowRaw.joinToString("\n"))
+        writeAtomic(File(ctx.filesDir, ALLOW_FILE), allowRaw)
         rebuild()
+        return RuleAddResult.SUCCESS
     }
 
     @Synchronized
     fun removeBlocked(ctx: Context, domain: String) {
         blockRaw.removeAll { it.trim().equals(domain.trim(), ignoreCase = true) }
-        File(ctx.filesDir, BLOCK_FILE).writeText(blockRaw.joinToString("\n"))
+        writeAtomic(File(ctx.filesDir, BLOCK_FILE), blockRaw)
         rebuild()
     }
 
     @Synchronized
     fun removeAllowed(ctx: Context, domain: String) {
         allowRaw.removeAll { it.trim().equals(domain.trim(), ignoreCase = true) }
-        File(ctx.filesDir, ALLOW_FILE).writeText(allowRaw.joinToString("\n"))
+        writeAtomic(File(ctx.filesDir, ALLOW_FILE), allowRaw)
         rebuild()
     }
 

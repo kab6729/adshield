@@ -139,11 +139,15 @@ class VpnTunnel(
         return try {
             socket = DatagramSocket()
             if (!service.protect(socket)) return null
+            // connect 后只收这个上游的包，别把别人投来的报文当答案
+            socket.connect(address, 53)
             socket.soTimeout = 3000
-            socket.send(DatagramPacket(query, query.size, address, 53))
+            socket.send(DatagramPacket(query, query.size))
             val buf = ByteArray(4096)
             val response = DatagramPacket(buf, buf.size)
             socket.receive(response)
+            // 再验一遍事务 ID / QR：来源对了，内容也可能不是我们这条的
+            if (!Dns.isResponseFor(query, buf, response.length)) return null
             buf.copyOf(response.length)
         } catch (e: Exception) {
             null

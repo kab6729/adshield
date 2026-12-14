@@ -39,6 +39,7 @@ import androidx.compose.ui.unit.dp
 import com.xiyue.adshield.core.AppState
 import com.xiyue.adshield.core.Prefs
 import com.xiyue.adshield.core.ProtectionStatus
+import com.xiyue.adshield.core.RuleAddResult
 import com.xiyue.adshield.core.RuleStore
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -120,7 +121,8 @@ private fun DashboardScreen(onToggle: (Boolean) -> Unit) {
                     )
                 }
                 Switch(
-                    checked = running,
+                    checked = running || status == ProtectionStatus.STARTING,
+                    enabled = status != ProtectionStatus.STARTING,
                     onCheckedChange = { onToggle(it); Prefs.init(context) }
                 )
             }
@@ -177,6 +179,7 @@ private fun RulesScreen() {
     val context = LocalContext.current
     var input by remember { mutableStateOf("") }
     var refresh by remember { mutableIntStateOf(0) }
+    var message by remember { mutableStateOf("") }
     val blocked = remember(refresh) { RuleStore.blockedList() }
     val allowed = remember(refresh) { RuleStore.allowedList() }
 
@@ -196,15 +199,23 @@ private fun RulesScreen() {
         )
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Button(onClick = {
-                RuleStore.addBlocked(context, input)
-                input = ""
-                refresh++
+                message = when (RuleStore.addBlocked(context, input)) {
+                    RuleAddResult.SUCCESS -> { input = ""; refresh++; "已加入黑名单" }
+                    RuleAddResult.INVALID_DOMAIN -> "域名格式不正确"
+                    RuleAddResult.ALREADY_EXISTS -> "这条规则已经有了"
+                }
             }) { Text("加入黑名单") }
             TextButton(onClick = {
-                RuleStore.addAllowed(context, input)
-                input = ""
-                refresh++
+                message = when (RuleStore.addAllowed(context, input)) {
+                    RuleAddResult.SUCCESS -> { input = ""; refresh++; "已加入白名单" }
+                    RuleAddResult.INVALID_DOMAIN -> "域名格式不正确"
+                    RuleAddResult.ALREADY_EXISTS -> "这条规则已经有了"
+                }
             }) { Text("加入白名单") }
+        }
+        if (message.isNotEmpty()) {
+            Text(message, style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
 
         Text("黑名单 ${blocked.size}", style = MaterialTheme.typography.titleMedium)
@@ -256,8 +267,8 @@ private fun StatsScreen() {
         Text("统计", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
         Text("今日 ${today} 次 · 累计 ${total} 次", style = MaterialTheme.typography.bodyLarge)
         Text(
-            if (dropped == 0L) "异常丢弃 0 次（队列没堵过）"
-            else "异常丢弃 ${dropped} 次——这是队列拥堵丢的请求，和「拦截」是两回事",
+            if (dropped == 0L) "队列过载 0 次（没堵过）"
+            else "队列过载 ${dropped} 次——线程池满了，已回 SERVFAIL，和「拦截」是两回事",
             style = MaterialTheme.typography.bodySmall,
             color = if (dropped > 0) MaterialTheme.colorScheme.error
             else MaterialTheme.colorScheme.onSurfaceVariant
