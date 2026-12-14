@@ -338,6 +338,8 @@ private fun SkipScreen() {
     var msg by remember { mutableStateOf("") }
     var pickerFor by remember { mutableStateOf("") }
     var installed by remember { mutableStateOf<List<InstalledApp>>(emptyList()) }
+    var diagnosticMode by remember { mutableStateOf(Prefs.diagnosticMode()) }
+    val diagnostics by AppState.diagnostics.collectAsState()
 
     LaunchedEffect(Unit) {
         while (true) {
@@ -352,9 +354,9 @@ private fun SkipScreen() {
     ) {
         Text("跳过广告", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
 
-        if (dryRun) {
+        if (diagnosticMode || dryRun) {
             Text(
-                "仅记录，不执行操作",
+                if (diagnosticMode) "仅记录，不执行操作（诊断优先模式）" else "仅记录，不执行操作（Dry Run）",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.primary
             )
@@ -419,6 +421,86 @@ private fun SkipScreen() {
                         Prefs.setSkipDryRun(it)
                     })
                 }
+            }
+        }
+
+        Card(Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text("诊断优先模式", style = MaterialTheme.typography.titleSmall)
+                        Text(
+                            "开启时暂停真实点击，只收集诊断。排查完再关",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(checked = diagnosticMode, onCheckedChange = {
+                        diagnosticMode = it
+                        Prefs.setDiagnosticMode(it)
+                    })
+                }
+                HorizontalDivider()
+                Text(
+                    "白名单已授权应用：${autoApps.size} 个 · 自动跳过：${if (enabled) "开" else "关"} · " +
+                        "Dry Run：${if (dryRun) "开" else "关"} · 自动点击：${if (!diagnosticMode && !dryRun && enabled) "开" else "暂停"}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+
+        Row(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text("最近诊断", style = MaterialTheme.typography.titleMedium)
+            TextButton(onClick = { AppState.clearDiagnostics() }) { Text("清空") }
+        }
+        if (diagnostics.isEmpty()) {
+            Text(
+                "还没有诊断记录。开启无障碍后去触发一次开屏广告。",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        } else {
+            diagnostics.take(8).forEach { d ->
+                Column(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
+                    Text(
+                        formatTime(d.time) + " · " + d.decision + " · " + d.attribution,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Text(
+                        "事件包 " + (d.eventPackage ?: "?") + " / 根 " + (d.rootPackage ?: "?"),
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    val c = d.candidates.firstOrNull()
+                    if (c != null) {
+                        Text(
+                            "节点包 " + (c.nodePackage ?: "?") + " · " + c.ruleId + " · " +
+                                "text=" + (c.text ?: "-") + " · desc=" + (c.description ?: "-"),
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                        Text(
+                            "可见=${c.visible} 可点=${c.clickable} 目标=${c.targetFound} 来源=${c.labelSource} " +
+                                "规则数=${d.candidates.size}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Text(
+                        d.actionTaken + " · " + d.reason,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                HorizontalDivider()
             }
         }
 

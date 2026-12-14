@@ -1,5 +1,6 @@
 package com.xiyue.adshield.core
 
+import com.xiyue.adshield.accessibility.AccessibilityDiagnostic
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
 
@@ -22,6 +23,7 @@ object AppState {
 
     val skipConnected = MutableStateFlow(false)
     val skipRecent = MutableStateFlow<List<SkipEntry>>(emptyList())
+    val diagnostics = MutableStateFlow<List<AccessibilityDiagnostic>>(emptyList())
     val notice = MutableStateFlow("")
 
     val lastDomain = MutableStateFlow("")
@@ -78,6 +80,23 @@ object AppState {
     fun clearSkipLog() {
         synchronized(logLock) {
             skipRecent.value = emptyList()
+        }
+    }
+
+    /** 诊断记录（事件/根节点/节点包名、窗口、候选）只留最近 100 条，仅本地。 */
+    fun pushDiagnostic(d: AccessibilityDiagnostic) {
+        synchronized(logLock) {
+            val list = ArrayList<AccessibilityDiagnostic>(diagnostics.value.size + 1)
+            list.add(d)
+            list.addAll(diagnostics.value)
+            if (list.size > 100) list.subList(100, list.size).clear()
+            diagnostics.value = list
+        }
+    }
+
+    fun clearDiagnostics() {
+        synchronized(logLock) {
+            diagnostics.value = emptyList()
         }
     }
 

@@ -15,6 +15,7 @@ object Prefs {
     private const val KEY_EXCLUDED = "excluded_packages"
     private const val KEY_AUTO_APPS = "auto_click_apps"
     private const val KEY_SCHEMA = "schema_version"
+    private const val KEY_DIAGNOSTIC_MODE = "diagnostic_mode"
     private const val SCHEMA = 2
 
     private lateinit var sp: SharedPreferences
@@ -62,6 +63,13 @@ object Prefs {
 
     fun setSkipEnabled(value: Boolean) {
         sp.edit().putBoolean(KEY_SKIP, value).apply()
+    }
+
+    /** 诊断优先模式：默认开。开着时无论 Dry Run 怎么设都绝不执行点击。 */
+    fun diagnosticMode(): Boolean = sp.getBoolean(KEY_DIAGNOSTIC_MODE, true)
+
+    fun setDiagnosticMode(value: Boolean) {
+        sp.edit().putBoolean(KEY_DIAGNOSTIC_MODE, value).apply()
     }
 
     /** 默认开启：先只记录，确认规则没毛病再由用户关掉。 */
