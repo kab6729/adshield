@@ -1,10 +1,11 @@
 package com.xiyue.adshield.vpn
 
 /**
- * 只处理 IPv4 + UDP + DNS 的最小实现。
- * 因为隧道里只有 DNS 流量（路由只有一个 /32），不需要 TCP 栈。
- *
- * 边界原则：任何声明长度都必须和实际数据长度互相校验，解析器不接受「可能对」的报文。
+ * IPv4 + UDP + DNS 的最小解析器。
+ * 设计原则：
+ *  1. 任何声明长度都和实际数据互相校验；
+ *  2. 解析器支持 offset，避免「前面有垃圾数据就解析错」；
+ *  3. 域名问题段只有一份解析实现（Question），三个调用方共用。
  */
 object Ip4 {
 
@@ -19,7 +20,9 @@ object Ip4 {
     )
 
     fun parse(packet: ByteArray, offset: Int = 0): Header? {
+        if (offset < 0 || offset > packet.size) return null
         if (packet.size - offset < MIN_HEADER) return null
+
         val versionAndIhl = packet[offset].toInt() and 0xFF
         if ((versionAndIhl shr 4) != 4) return null
 
@@ -30,14 +33,16 @@ object Ip4 {
         val total = ((packet[offset + 2].toInt() and 0xFF) shl 8) or
             (packet[offset + 3].toInt() and 0xFF)
         if (total < ihl) return null
-        // 声明的总长不能超过实际收到的字节数
         if (total > packet.size - offset) return null
 
-        // 分片：MF 置位或片偏移非零一律拒绝（MVP 不做重组）
         val flagsAndOffset = ((packet[offset + 6].toInt() and 0xFF) shl 8) or
             (packet[offset + 7].toInt() and 0xFF)
+        if ((flagsAndOffset and 0x8000) != 0) return null // 保留位必须为 0
         if ((flagsAndOffset and 0x2000) != 0) return null // MF
-        if ((flagsAndOffset and 0x1FFF) != 0) return null // Fragment Offset
+        if ((flagsAndOffset and 0x1FFF) != 0) return null // 片偏移
+
+        // 头校验和：把校验和字段一起算，结果应为 0
+        if (checksum(packet, offset, ihl) != 0) return null
 
         return Header(
             sourceAddress = packet.copyOfRange(offset + 12, offset + 16),
@@ -48,7 +53,6 @@ object Ip4 {
         )
     }
 
-    /** 组装一个 IPv4 + UDP 包，源/目的与来时相反。 */
     fun buildUdp(
         sourceAddress: ByteArray,
         destAddress: ByteArray,
@@ -150,27 +154,38 @@ object Udp {
         val payload: ByteArray,
     )
 
-    fun parse(packet: ByteArray, ipHeaderLength: Int, ipTotalLength: Int): Datagram? {
+    /**
+     * @param ipOffset IPv4 报文在数组里的起始位置（与 Ip4.parse 的 offset 一致）
+     */
+    fun parse(
+        packet: ByteArray,
+        ipHeaderLength: Int,
+        ipTotalLength: Int,
+        ipOffset: Int = 0,
+    ): Datagram? {
+        if (ipOffset < 0 || ipOffset > packet.size) return null
         if (ipHeaderLength < 20) return null
         if (ipTotalLength < ipHeaderLength + HEADER) return null
-        if (packet.size < ipTotalLength) return null
-        if (packet.size < ipHeaderLength + HEADER) return null
+        if (ipTotalLength > packet.size - ipOffset) return null
 
-        val sp = ((packet[ipHeaderLength].toInt() and 0xFF) shl 8) or
-            (packet[ipHeaderLength + 1].toInt() and 0xFF)
-        val dp = ((packet[ipHeaderLength + 2].toInt() and 0xFF) shl 8) or
-            (packet[ipHeaderLength + 3].toInt() and 0xFF)
-        val len = ((packet[ipHeaderLength + 4].toInt() and 0xFF) shl 8) or
-            (packet[ipHeaderLength + 5].toInt() and 0xFF)
+        val ipEnd = ipOffset + ipTotalLength
+        val udpStart = ipOffset + ipHeaderLength
+        if (udpStart + HEADER > ipEnd) return null
+
+        val sp = ((packet[udpStart].toInt() and 0xFF) shl 8) or
+            (packet[udpStart + 1].toInt() and 0xFF)
+        val dp = ((packet[udpStart + 2].toInt() and 0xFF) shl 8) or
+            (packet[udpStart + 3].toInt() and 0xFF)
+        val len = ((packet[udpStart + 4].toInt() and 0xFF) shl 8) or
+            (packet[udpStart + 5].toInt() and 0xFF)
 
         if (len < HEADER) return null
-        // UDP 长度不能超过 IP 载荷
         if (len > ipTotalLength - ipHeaderLength) return null
 
-        val start = ipHeaderLength + HEADER
+        val start = udpStart + HEADER
         val end = start + (len - HEADER)
         if (end > packet.size) return null
-        if (end > ipTotalLength) return null
+        if (end > ipEnd) return null
 
         return Datagram(sp, dp, packet.copyOfRange(start, end))
     }
@@ -182,27 +197,27 @@ object Dns {
     private const val MAX_NAME = 255
     private const val MAX_LABEL = 63
 
-    private fun qdCount(query: ByteArray): Int =
-        ((query[4].toInt() and 0xFF) shl 8) or (query[5].toInt() and 0xFF)
+    class Question(val name: String, val endOffset: Int)
+
+    private fun qdCount(buf: ByteArray): Int =
+        ((buf[4].toInt() and 0xFF) shl 8) or (buf[5].toInt() and 0xFF)
 
     /**
-     * 取第一个问题的域名。严格模式：
-     * - 只接受 QDCOUNT == 1
-     * - 必须有终止零字节，标签 <= 63，总长 <= 255
-     * - 不接受压缩指针
-     * - 问题段的 QTYPE / QCLASS 必须完整存在
+     * 唯一的域名解析实现。严格检查：
+     * QDCOUNT == 1、终止零字节、标签 <= 63、总长 <= 255、不接受压缩指针、
+     * QTYPE / QCLASS 完整存在。
      */
-    fun questionName(query: ByteArray): String? {
-        if (query.size < HEADER_SIZE + 5) return null
-        if (qdCount(query) != 1) return null
+    fun parseQuestion(buf: ByteArray): Question? {
+        if (buf.size < HEADER_SIZE + 5) return null
+        if (qdCount(buf) != 1) return null
 
         var i = HEADER_SIZE
         var nameLength = 0
         val sb = StringBuilder()
         var terminated = false
 
-        while (i < query.size) {
-            val len = query[i].toInt() and 0xFF
+        while (i < buf.size) {
+            val len = buf[i].toInt() and 0xFF
             if (len == 0) {
                 terminated = true
                 i += 1
@@ -210,66 +225,60 @@ object Dns {
             }
             if ((len and 0xC0) != 0) return null
             if (len > MAX_LABEL) return null
-            if (i + 1 + len > query.size) return null
+            if (i + 1 + len > buf.size) return null
 
             nameLength += len + 1
             if (nameLength > MAX_NAME) return null
 
             if (sb.isNotEmpty()) sb.append('.')
-            sb.append(String(query, i + 1, len, Charsets.US_ASCII))
+            sb.append(String(buf, i + 1, len, Charsets.US_ASCII))
             i += 1 + len
         }
 
         if (!terminated) return null
         if (sb.isEmpty()) return null
-        // QTYPE + QCLASS
-        if (i + 4 > query.size) return null
-        return sb.toString().lowercase()
+        if (i + 4 > buf.size) return null
+        return Question(sb.toString().lowercase(), i + 4)
     }
 
-    /** 队列拥堵时回 SERVFAIL，让客户端立刻重试，而不是干等到超时。 */
+    fun questionName(query: ByteArray): String? = parseQuestion(query)?.name
+
     fun servfail(query: ByteArray): ByteArray? = errorResponse(query, 2)
 
-    /** 伪造 NXDOMAIN：保留问题段，清掉 answer/authority/additional。 */
     fun nxdomain(query: ByteArray): ByteArray? = errorResponse(query, 3)
 
     /**
-     * 上游响应是否是「对我们这条查询的回答」：
-     * 长度足够、事务 ID 一致、QR 位为 1。
+     * 上游响应必须和我们的查询对得上：ID、QR、Opcode、QDCOUNT、Question 段逐字节一致。
      */
-    fun isResponseFor(query: ByteArray, response: ByteArray, length: Int): Boolean {
-        if (length < HEADER_SIZE) return false
-        if (query.size < 2) return false
-        if (length > response.size) return false
+    fun isResponseFor(query: ByteArray, response: ByteArray): Boolean {
+        if (query.size < HEADER_SIZE || response.size < HEADER_SIZE) return false
+        if (response.size > 65535) return false
         if (response[0] != query[0] || response[1] != query[1]) return false
         if ((response[2].toInt() and 0x80) == 0) return false
+        if ((response[2].toInt() and 0x78) != (query[2].toInt() and 0x78)) return false
+        if (qdCount(response) != 1) return false
+
+        val asked = parseQuestion(query) ?: return false
+        val answered = parseQuestion(response) ?: return false
+        if (asked.endOffset != answered.endOffset) return false
+        for (i in HEADER_SIZE until asked.endOffset) {
+            if (query[i] != response[i]) return false
+        }
         return true
     }
 
     private fun errorResponse(query: ByteArray, rcode: Int): ByteArray? {
-        if (query.size < HEADER_SIZE + 5) return null
-        if (qdCount(query) != 1) return null
-
-        var i = HEADER_SIZE
-        var terminated = false
-        while (i < query.size) {
-            val len = query[i].toInt() and 0xFF
-            if (len == 0) {
-                terminated = true
-                i += 1
-                break
-            }
-            if ((len and 0xC0) != 0) return null
-            if (len > MAX_LABEL) return null
-            i += 1 + len
-        }
-        if (!terminated) return null
-        if (i + 4 > query.size) return null
-        val questionEnd = i + 4
+        val question = parseQuestion(query) ?: return null
+        val questionEnd = question.endOffset
+        if (questionEnd > query.size) return null
 
         val out = query.copyOf(questionEnd)
-        out[2] = (query[2].toInt() or 0x80).toByte()
-        out[3] = ((query[3].toInt() and 0x70) or 0x80 or (rcode and 0x0F)).toByte()
+        // QR=1，Opcode 原样保留，RD 原样保留，AA/TC 置 0
+        val opcode = query[2].toInt() and 0x78
+        val rd = query[2].toInt() and 0x01
+        out[2] = (0x80 or opcode or rd).toByte()
+        // RA=1，Z 位清零，RCODE 按需
+        out[3] = (0x80 or (rcode and 0x0F)).toByte()
         out[6] = 0
         out[7] = 0
         out[8] = 0

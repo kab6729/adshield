@@ -131,13 +131,13 @@ class PacketBoundsTest {
         val q = dnsQuery("a.com")
         val ok = q.copyOf()
         ok[2] = (ok[2].toInt() or 0x80).toByte()
-        org.junit.Assert.assertTrue(Dns.isResponseFor(q, ok, ok.size))
+        org.junit.Assert.assertTrue(Dns.isResponseFor(q, ok))
 
         val wrongId = ok.copyOf()
         wrongId[0] = 0x77
-        org.junit.Assert.assertFalse(Dns.isResponseFor(q, wrongId, wrongId.size))
+        org.junit.Assert.assertFalse(Dns.isResponseFor(q, wrongId))
 
         val notResponse = q.copyOf()
-        org.junit.Assert.assertFalse(Dns.isResponseFor(q, notResponse, notResponse.size))
+        org.junit.Assert.assertFalse(Dns.isResponseFor(q, notResponse))
     }
 }

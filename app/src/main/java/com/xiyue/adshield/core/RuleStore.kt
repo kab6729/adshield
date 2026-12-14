@@ -8,6 +8,8 @@ enum class RuleAddResult {
     SUCCESS,
     INVALID_DOMAIN,
     ALREADY_EXISTS,
+    LIMIT_REACHED,
+    WRITE_FAILED,
 }
 
 object RuleStore {
@@ -86,17 +88,27 @@ object RuleStore {
         ArrayList()
     }
 
-    /** 先写临时文件再改名，避免写到一半被杀进程留下半截规则。 */
-    private fun writeAtomic(file: File, lines: List<String>) {
-        try {
-            val tmp = File(file.parentFile, file.name + ".tmp")
-            tmp.writeText(lines.joinToString("\n"))
-            if (!tmp.renameTo(file)) {
-                file.writeText(lines.joinToString("\n"))
-                tmp.delete()
-            }
+    /**
+     * 用 Android 的 AtomicFile 做正式替换：
+     * 先写临时文件，fsync，再原子改名；失败会回滚，不会留下半截文件。
+     */
+    private fun writeAtomic(file: File, lines: List<String>): Boolean {
+        val atomic = android.util.AtomicFile(file)
+        var stream: java.io.FileOutputStream? = null
+        return try {
+            stream = atomic.startWrite()
+            stream.write(lines.joinToString("\n").toByteArray(Charsets.UTF_8))
+            stream.flush()
+            atomic.finishWrite(stream)
+            true
         } catch (e: Exception) {
-            // 存储满了也别让规则模块炸掉
+            if (stream != null) {
+                try {
+                    atomic.failWrite(stream)
+                } catch (ignored: Exception) {
+                }
+            }
+            false
         }
     }
 
@@ -114,9 +126,12 @@ object RuleStore {
     fun addBlocked(ctx: Context, input: String): RuleAddResult {
         val d = DomainSet.normalize(input) ?: return RuleAddResult.INVALID_DOMAIN
         if (blockRaw.any { it.equals(d, ignoreCase = true) }) return RuleAddResult.ALREADY_EXISTS
-        if (blockRaw.size >= MAX_RULES) return RuleAddResult.ALREADY_EXISTS
+        if (blockRaw.size >= MAX_RULES) return RuleAddResult.LIMIT_REACHED
         blockRaw.add(d)
-        writeAtomic(File(ctx.filesDir, BLOCK_FILE), blockRaw)
+        if (!writeAtomic(File(ctx.filesDir, BLOCK_FILE), blockRaw)) {
+            blockRaw.remove(d)
+            return RuleAddResult.WRITE_FAILED
+        }
         rebuild()
         return RuleAddResult.SUCCESS
     }
@@ -125,9 +140,12 @@ object RuleStore {
     fun addAllowed(ctx: Context, input: String): RuleAddResult {
         val d = DomainSet.normalize(input) ?: return RuleAddResult.INVALID_DOMAIN
         if (allowRaw.any { it.equals(d, ignoreCase = true) }) return RuleAddResult.ALREADY_EXISTS
-        if (allowRaw.size >= MAX_RULES) return RuleAddResult.ALREADY_EXISTS
+        if (allowRaw.size >= MAX_RULES) return RuleAddResult.LIMIT_REACHED
         allowRaw.add(d)
-        writeAtomic(File(ctx.filesDir, ALLOW_FILE), allowRaw)
+        if (!writeAtomic(File(ctx.filesDir, ALLOW_FILE), allowRaw)) {
+            allowRaw.remove(d)
+            return RuleAddResult.WRITE_FAILED
+        }
         rebuild()
         return RuleAddResult.SUCCESS
     }

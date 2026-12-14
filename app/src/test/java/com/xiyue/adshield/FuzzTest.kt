@@ -28,7 +28,7 @@ class FuzzTest {
             Dns.questionName(data)
             Dns.nxdomain(data)
             Dns.servfail(data)
-            Dns.isResponseFor(data, data, data.size)
+            Dns.isResponseFor(data, data)
         }
         assertTrue(true)
     }

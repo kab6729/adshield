@@ -203,6 +203,8 @@ private fun RulesScreen() {
                     RuleAddResult.SUCCESS -> { input = ""; refresh++; "已加入黑名单" }
                     RuleAddResult.INVALID_DOMAIN -> "域名格式不正确"
                     RuleAddResult.ALREADY_EXISTS -> "这条规则已经有了"
+                    RuleAddResult.LIMIT_REACHED -> "规则数量到上限了"
+                    RuleAddResult.WRITE_FAILED -> "写入失败，检查存储空间"
                 }
             }) { Text("加入黑名单") }
             TextButton(onClick = {
@@ -210,6 +212,8 @@ private fun RulesScreen() {
                     RuleAddResult.SUCCESS -> { input = ""; refresh++; "已加入白名单" }
                     RuleAddResult.INVALID_DOMAIN -> "域名格式不正确"
                     RuleAddResult.ALREADY_EXISTS -> "这条规则已经有了"
+                    RuleAddResult.LIMIT_REACHED -> "规则数量到上限了"
+                    RuleAddResult.WRITE_FAILED -> "写入失败，检查存储空间"
                 }
             }) { Text("加入白名单") }
         }

@@ -146,9 +146,10 @@ class VpnTunnel(
             val buf = ByteArray(4096)
             val response = DatagramPacket(buf, buf.size)
             socket.receive(response)
-            // 再验一遍事务 ID / QR：来源对了，内容也可能不是我们这条的
-            if (!Dns.isResponseFor(query, buf, response.length)) return null
-            buf.copyOf(response.length)
+            // 来源对了，内容也可能不是我们这条的：验 ID / QR / Opcode / Question
+            val trimmed = buf.copyOf(response.length)
+            if (!Dns.isResponseFor(query, trimmed)) return null
+            trimmed
         } catch (e: Exception) {
             null
         } finally {
