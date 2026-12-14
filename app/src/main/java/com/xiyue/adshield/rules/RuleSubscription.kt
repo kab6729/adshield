@@ -23,7 +23,7 @@ data class SubscriptionInfo(
 /**
  * 规则订阅：多个订阅地址 + 本地缓存 + 手动更新。
  *
- * 约定：公开的 update*/add*/remove* 都是阻塞函数（网络/磁盘），
+ * 约定：公开的 update / add / remove 系列函数都是阻塞函数（网络/磁盘），
  * 调用方需在 IO 线程调用（例如 Dispatchers.IO 或普通后台线程）。
  *
  * 缓存文件：filesDir/sub_<url 的 sha1>.txt
