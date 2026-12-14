@@ -12,10 +12,11 @@ import org.junit.Test
 class RuleEngineTest {
 
     private val pkg = "com.example.app"
+    private val allowed = setOf(pkg)
 
     @Test
-    fun strongAdLabelIsClickable() {
-        val d = RuleEngine.decide(pkg, "跳过广告", null, emptySet())
+    fun strongAdLabelClicksOnlyWhenAppAllowed() {
+        val d = RuleEngine.decide(pkg, "跳过广告", null, emptySet(), allowed)
         assertNotNull(d)
         d!!
         assertTrue(d.autoClick)
@@ -23,9 +24,22 @@ class RuleEngineTest {
     }
 
     @Test
+    fun strongLabelWithoutAppAuthorizationIsLogOnly() {
+        val d = RuleEngine.decide(pkg, "跳过广告", null, emptySet(), emptySet())
+        assertNotNull(d)
+        assertFalse(d!!.autoClick)
+        assertTrue(d.reason.contains("未授权"))
+    }
+
+    @Test
+    fun closePopupIsNoLongerStrong() {
+        assertNull(RuleEngine.decide(pkg, "关闭弹窗", null, emptySet(), allowed))
+    }
+
+    @Test
     fun genericLabelsAreLogOnly() {
         for (label in listOf("跳过", "关闭", "close", "skip", "x", "×")) {
-            val d = RuleEngine.decide(pkg, label, null, emptySet())
+            val d = RuleEngine.decide(pkg, label, null, emptySet(), allowed)
             assertNotNull("应命中弱规则: $label", d)
             assertFalse("不应自动点击: $label", d!!.autoClick)
             assertEquals(RuleStrength.WEAK, d.rule.strength)
@@ -35,14 +49,14 @@ class RuleEngineTest {
     @Test
     fun forbiddenWordsNeverMatch() {
         for (label in listOf("确认", "购买", "领取奖励", "允许", "下载", "登录", "退出", "删除数据")) {
-            assertNull("危险词不应命中: $label", RuleEngine.decide(pkg, label, null, emptySet()))
+            assertNull("危险词不应命中: $label", RuleEngine.decide(pkg, label, null, emptySet(), allowed))
         }
     }
 
     @Test
     fun excludedPackageNeverMatches() {
-        assertNull(RuleEngine.decide(pkg, "跳过广告", null, setOf(pkg)))
-        assertNotNull(RuleEngine.decide("com.other", "跳过广告", null, setOf(pkg)))
+        assertNull(RuleEngine.decide(pkg, "跳过广告", null, setOf(pkg), allowed))
+        assertNotNull(RuleEngine.decide("com.other", "跳过广告", null, setOf(pkg), allowed))
     }
 
     @Test
@@ -57,6 +71,6 @@ class RuleEngineTest {
     @Test
     fun longLabelsRejected() {
         val longLabel = "a".repeat(100)
-        assertNull(RuleEngine.decide(pkg, longLabel, null, emptySet()))
+        assertNull(RuleEngine.decide(pkg, longLabel, null, emptySet(), allowed))
     }
 }

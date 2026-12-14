@@ -69,10 +69,14 @@ class AdAccessibilityService : AccessibilityService() {
         if (pkg == packageName) return
 
         val root = rootInActiveWindow ?: return
+        // 根节点的包名必须和事件一致：否则拿到的是过期或别的应用的节点树
+        if (root.packageName?.toString() != pkg) return
+
         val excluded = Prefs.excludedPackages()
+        val autoClickApps = Prefs.autoClickApps()
         val dryRun = Prefs.skipDryRun()
 
-        val match = RuleEngine.find(root, pkg, excluded)
+        val match = RuleEngine.find(root, pkg, excluded, autoClickApps)
         if (match != null) {
             val now = SystemClock.uptimeMillis()
             if (pkg == lastPackage && match.label == lastLabel && now - lastActionAt < 1500) return
@@ -104,7 +108,7 @@ class AdAccessibilityService : AccessibilityService() {
         }
 
         // 没有强匹配时，记下弱匹配，方便核对我到底看到了什么
-        val weak = RuleEngine.describeWeak(root, pkg, excluded)
+        val weak = RuleEngine.describeAny(root, pkg, excluded, autoClickApps)
         if (weak != null) {
             val now = SystemClock.uptimeMillis()
             if (pkg == lastPackage && weak.label == lastLabel && now - lastActionAt < 3000) return

@@ -13,16 +13,35 @@ object Prefs {
     private const val KEY_SKIP = "skip_enabled"
     private const val KEY_DRY = "skip_dry_run"
     private const val KEY_EXCLUDED = "excluded_packages"
+    private const val KEY_AUTO_APPS = "auto_click_apps"
+    private const val KEY_SCHEMA = "schema_version"
+    private const val SCHEMA = 2
 
     private lateinit var sp: SharedPreferences
 
     fun init(ctx: Context) {
         if (!::sp.isInitialized) {
             sp = ctx.getSharedPreferences(NAME, Context.MODE_PRIVATE)
+            migrateIfNeeded()
             AppState.totalBlocked.value = sp.getLong(KEY_TOTAL, 0L)
             val today = dayKey()
             AppState.todayBlocked.value =
                 if (sp.getString(KEY_DAY, "") == today) sp.getInt(KEY_DAY_COUNT, 0) else 0
+        }
+    }
+
+    /**
+     * SharedPreferences 改了默认值不会影响已存的旧值。
+     * v0.2.0 存过 skip_enabled=true / skip_dry_run=false，升级后必须强制收回到安全状态一次。
+     */
+    private fun migrateIfNeeded() {
+        val version = sp.getInt(KEY_SCHEMA, 1)
+        if (version < SCHEMA) {
+            sp.edit()
+                .putBoolean(KEY_SKIP, false)
+                .putBoolean(KEY_DRY, true)
+                .putInt(KEY_SCHEMA, SCHEMA)
+                .commit()
         }
     }
 
@@ -43,6 +62,25 @@ object Prefs {
     }
 
     /** 只接受合法 IPv4；返回 false 让 UI 提示，而不是悄悄存进去一个坏地址。 */
+    /** 允许自动点击的应用白名单：默认空 = 所有应用只记录不点击。 */
+    fun autoClickApps(): Set<String> =
+        sp.getStringSet(KEY_AUTO_APPS, emptySet())?.toSet() ?: emptySet()
+
+    fun addAutoClickApp(pkg: String): Boolean {
+        val p = pkg.trim()
+        if (p.isEmpty() || p.any { it.isWhitespace() }) return false
+        val set = HashSet(autoClickApps())
+        set.add(p)
+        sp.edit().putStringSet(KEY_AUTO_APPS, set).apply()
+        return true
+    }
+
+    fun removeAutoClickApp(pkg: String) {
+        val set = HashSet(autoClickApps())
+        set.remove(pkg)
+        sp.edit().putStringSet(KEY_AUTO_APPS, set).apply()
+    }
+
     /** 用户排除的应用：这些应用里任何规则都不生效。 */
     fun excludedPackages(): Set<String> =
         sp.getStringSet(KEY_EXCLUDED, emptySet())?.toSet() ?: emptySet()

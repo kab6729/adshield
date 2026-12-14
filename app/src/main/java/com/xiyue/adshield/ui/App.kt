@@ -330,7 +330,9 @@ private fun SkipScreen() {
     var serviceOn by remember { mutableStateOf(AdAccessibilityService.isEnabled(context)) }
     val recent by AppState.skipRecent.collectAsState()
     var excluded by remember { mutableStateOf(Prefs.excludedPackages()) }
+    var autoApps by remember { mutableStateOf(Prefs.autoClickApps()) }
     var newPkg by remember { mutableStateOf("") }
+    var newAutoPkg by remember { mutableStateOf("") }
     var msg by remember { mutableStateOf("") }
 
     LaunchedEffect(Unit) {
@@ -416,6 +418,44 @@ private fun SkipScreen() {
             }
         }
 
+        Text("允许自动点击的应用", style = MaterialTheme.typography.titleMedium)
+        Text(
+            "默认所有应用都只记录、不点击。把确认过的应用包名加到这里，强匹配才会真的点。",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedTextField(
+                value = newAutoPkg,
+                onValueChange = { newAutoPkg = it },
+                label = { Text("包名") },
+                singleLine = true,
+                modifier = Modifier.weight(1f)
+            )
+            TextButton(onClick = {
+                if (Prefs.addAutoClickApp(newAutoPkg)) {
+                    autoApps = Prefs.autoClickApps()
+                    newAutoPkg = ""
+                    msg = "已允许自动点击"
+                } else {
+                    msg = "包名格式不对"
+                }
+            }) { Text("允许") }
+        }
+        autoApps.forEach { pkg ->
+            Row(
+                Modifier.fillMaxWidth().padding(vertical = 3.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(pkg, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+                TextButton(onClick = {
+                    Prefs.removeAutoClickApp(pkg)
+                    autoApps = Prefs.autoClickApps()
+                }) { Text("撤销") }
+            }
+        }
+
         Text("排除的应用", style = MaterialTheme.typography.titleMedium)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedTextField(
@@ -455,8 +495,9 @@ private fun SkipScreen() {
 
         Text("安全边界", style = MaterialTheme.typography.titleMedium)
         Text(
-            "只有「跳过广告 / 关闭广告」这类语义明确的文字才会被点。单独的「跳过」「关闭」「x」只记录不点击。" +
-                "支付、购买、确认、授权、下载、领取这类按钮永远不会被点；认不出来就不动。",
+            "强匹配只认「跳过广告 / 跳过此广告 / 关闭广告 / 广告关闭」这几个词；单独的「跳过」「关闭」「x」、" +
+                "「关闭弹窗」等一律只记录不点击。" +
+                "而且只有被允许的应用才会真的点。支付、购买、确认、授权、下载、领取这类按钮永远不会被点；认不出来就不动。",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )

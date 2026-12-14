@@ -27,6 +27,7 @@ object RuleEngine {
         label: String,
         viewId: String?,
         excludedPackages: Set<String>,
+        autoClickApps: Set<String> = emptySet(),
     ): Decision? {
         if (packageName in excludedPackages) return null
 
@@ -41,12 +42,15 @@ object RuleEngine {
             }
             if (!textHit && !idHit) continue
 
-            val auto = rule.strength == RuleStrength.STRONG &&
+            val strongClickable = rule.strength == RuleStrength.STRONG &&
                 rule.action == RuleAction.CLICK
+            val appAllowed = packageName in autoClickApps
+            val auto = strongClickable && appAllowed
             val reason = when {
                 rule.strength != RuleStrength.STRONG -> "弱匹配，仅记录（可能是正常操作）"
                 rule.action == RuleAction.BACK -> "BACK 动作尚未实现，仅记录"
-                else -> "强匹配「" + rule.id + "」"
+                !appAllowed -> "强匹配「" + rule.id + "」，但该应用未授权自动点击，仅记录"
+                else -> "强匹配「" + rule.id + "」，允许点击"
             }
             return Decision(rule, normalized, auto, reason)
         }
@@ -57,6 +61,7 @@ object RuleEngine {
         root: AccessibilityNodeInfo,
         packageName: String,
         excludedPackages: Set<String>,
+        autoClickApps: Set<String> = emptySet(),
     ): Match? {
         if (packageName in excludedPackages) return null
 
@@ -74,7 +79,7 @@ object RuleEngine {
                 node.contentDescription?.toString()
             )
             if (label != null) {
-                val decision = decide(packageName, label, node.viewIdResourceName, excludedPackages)
+                val decision = decide(packageName, label, node.viewIdResourceName, excludedPackages, autoClickApps)
                 if (decision != null && decision.autoClick && node.isVisibleToUser) {
                     val target = clickableSelfOrAncestor(node)
                     if (target != null && target.isEnabled && target.isVisibleToUser) {
@@ -95,11 +100,12 @@ object RuleEngine {
         return null
     }
 
-    /** 弱匹配只用于记日志，不去找可点击节点。 */
-    fun describeWeak(
+    /** 只用于记日志：返回第一个不会自动点击的匹配（弱匹配 / 未授权应用 / 未实现动作）。 */
+    fun describeAny(
         root: AccessibilityNodeInfo,
         packageName: String,
         excludedPackages: Set<String>,
+        autoClickApps: Set<String> = emptySet(),
     ): Decision? {
         if (packageName in excludedPackages) return null
         var visited = 0
@@ -113,7 +119,7 @@ object RuleEngine {
 
             val label = normalize(node.text?.toString(), node.contentDescription?.toString())
             if (label != null) {
-                val decision = decide(packageName, label, node.viewIdResourceName, excludedPackages)
+                val decision = decide(packageName, label, node.viewIdResourceName, excludedPackages, autoClickApps)
                 if (decision != null && !decision.autoClick) return decision
             }
             for (i in 0 until node.childCount) {
@@ -176,7 +182,7 @@ object RuleEngine {
         ),
         AdRule(
             id = "close-ad-strong",
-            texts = listOf("关闭广告", "关闭弹窗", "广告关闭"),
+            texts = listOf("关闭广告", "广告关闭"),
             strength = RuleStrength.STRONG,
             note = "带明确广告语义的关闭按钮",
         ),
