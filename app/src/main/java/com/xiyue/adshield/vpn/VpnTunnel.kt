@@ -1,0 +1,145 @@
+package com.xiyue.adshield.vpn
+
+import android.net.VpnService
+import android.os.ParcelFileDescriptor
+import com.xiyue.adshield.core.AppState
+import com.xiyue.adshield.core.Prefs
+import com.xiyue.adshield.core.RuleStore
+import java.io.FileInputStream
+import java.io.FileOutputStream
+import java.io.IOException
+import java.net.DatagramPacket
+import java.net.DatagramSocket
+import java.net.InetAddress
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
+
+class VpnTunnel(
+    private val service: VpnService,
+    private val pfd: ParcelFileDescriptor,
+) : Thread("AdShield-Tunnel") {
+
+    @Volatile
+    private var active = true
+
+    private var input: FileInputStream? = null
+    private var output: FileOutputStream? = null
+    private val outputLock = Any()
+
+    private val pool = ThreadPoolExecutor(
+        2, 8, 30, TimeUnit.SECONDS,
+        LinkedBlockingQueue(128),
+        ThreadPoolExecutor.DiscardPolicy()
+    )
+
+    override fun run() {
+        val inStream = FileInputStream(pfd.fileDescriptor)
+        val outStream = FileOutputStream(pfd.fileDescriptor)
+        input = inStream
+        output = outStream
+        AdVpnService.running = true
+        AppState.running.value = true
+
+        val buffer = ByteArray(32768)
+        while (active) {
+            val n = try {
+                inStream.read(buffer)
+            } catch (e: IOException) {
+                break
+            }
+            if (n <= 0) continue
+            val packet = buffer.copyOf(n)
+            try {
+                pool.execute { handle(packet) }
+            } catch (e: Exception) {
+                // 队列满直接丢，DNS 会重试
+            }
+        }
+        AdVpnService.running = false
+        AppState.running.value = false
+    }
+
+    private fun handle(packet: ByteArray) {
+        val ip = Ip4.parse(packet) ?: return
+        if (ip.protocol != 17) return
+        val udp = Udp.parse(packet, ip.headerLength, ip.totalLength) ?: return
+        if (udp.destPort != 53) return
+
+        val query = udp.payload
+        val name = Dns.questionName(query)
+
+        if (name != null && RuleStore.isBlocked(name)) {
+            val response = Dns.nxdomain(query) ?: return
+            Prefs.countBlocked()
+            AppState.pushLog(name, System.currentTimeMillis())
+            writeBack(ip.destAddress, ip.sourceAddress, udp.destPort, udp.sourcePort, response)
+        } else {
+            val response = forward(query) ?: return
+            writeBack(ip.destAddress, ip.sourceAddress, udp.destPort, udp.sourcePort, response)
+        }
+    }
+
+    private fun forward(query: ByteArray): ByteArray? {
+        val host = Prefs.upstream()
+        val address = try {
+            InetAddress.getByName(host)
+        } catch (e: Exception) {
+            return null
+        }
+        var socket: DatagramSocket? = null
+        return try {
+            socket = DatagramSocket()
+            service.protect(socket)
+            socket.soTimeout = 3000
+            socket.send(DatagramPacket(query, query.size, address, 53))
+            val buf = ByteArray(4096)
+            val response = DatagramPacket(buf, buf.size)
+            socket.receive(response)
+            buf.copyOf(response.length)
+        } catch (e: Exception) {
+            null
+        } finally {
+            try {
+                socket?.close()
+            } catch (ignored: Exception) {
+            }
+        }
+    }
+
+    private fun writeBack(
+        sourceAddress: ByteArray,
+        destAddress: ByteArray,
+        sourcePort: Int,
+        destPort: Int,
+        payload: ByteArray,
+    ) {
+        val out = output ?: return
+        val packet = Ip4.buildUdp(sourceAddress, destAddress, sourcePort, destPort, payload)
+        synchronized(outputLock) {
+            try {
+                out.write(packet)
+                out.flush()
+            } catch (e: IOException) {
+                // 隧道已关
+            }
+        }
+    }
+
+    fun shutdown() {
+        active = false
+        pool.shutdownNow()
+        try {
+            pfd.close()
+        } catch (ignored: Exception) {
+        }
+        try {
+            input?.close()
+        } catch (ignored: Exception) {
+        }
+        try {
+            output?.close()
+        } catch (ignored: Exception) {
+        }
+    }
+}

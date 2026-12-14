@@ -1,0 +1,312 @@
+package com.xiyue.adshield.ui
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.dp
+import com.xiyue.adshield.core.AppState
+import com.xiyue.adshield.core.Prefs
+import com.xiyue.adshield.core.RuleStore
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+private val TABS = listOf("首页", "规则", "统计", "设置")
+
+@Composable
+fun App(onToggle: (Boolean) -> Unit) {
+    var tab by remember { mutableIntStateOf(0) }
+
+    Scaffold(
+        bottomBar = {
+            NavigationBar {
+                TABS.forEachIndexed { index, title ->
+                    NavigationBarItem(
+                        selected = tab == index,
+                        onClick = { tab = index },
+                        icon = { Text(title) },
+                        label = null
+                    )
+                }
+            }
+        }
+    ) { padding ->
+        Box(Modifier.padding(padding).fillMaxSize()) {
+            when (tab) {
+                0 -> DashboardScreen(onToggle)
+                1 -> RulesScreen()
+                2 -> StatsScreen()
+                else -> SettingsScreen()
+            }
+        }
+    }
+}
+
+@Composable
+private fun DashboardScreen(onToggle: (Boolean) -> Unit) {
+    val context = LocalContext.current
+    val running by AppState.running.collectAsState()
+    val today by AppState.todayBlocked.collectAsState()
+    val total by AppState.totalBlocked.collectAsState()
+    val rules by AppState.ruleCount.collectAsState()
+    val recent by AppState.recent.collectAsState()
+
+    Column(
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        Text("AdShield", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+        Text(
+            if (running) "DNS 过滤运行中" else "未开启",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+
+        Card(Modifier.fillMaxWidth()) {
+            Row(
+                Modifier.fillMaxWidth().padding(18.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column {
+                    Text("保护开关", style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        "只接管 DNS，不影响其它流量",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Switch(
+                    checked = running,
+                    onCheckedChange = { onToggle(it); Prefs.init(context) }
+                )
+            }
+        }
+
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            StatCard("今日拦截", today.toString(), Modifier.weight(1f))
+            StatCard("累计拦截", total.toString(), Modifier.weight(1f))
+            StatCard("规则数", rules.toString(), Modifier.weight(1f))
+        }
+
+        Text("最近拦截", style = MaterialTheme.typography.titleMedium)
+        if (recent.isEmpty()) {
+            Text(
+                "还没有拦截记录。开关打开后去刷一会儿手机。",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        } else {
+            recent.take(12).forEach { (domain, ts) ->
+                Row(
+                    Modifier.fillMaxWidth().padding(vertical = 6.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(domain, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+                    Text(
+                        formatTime(ts),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                HorizontalDivider()
+            }
+        }
+    }
+}
+
+@Composable
+private fun StatCard(title: String, value: String, modifier: Modifier = Modifier) {
+    Card(modifier) {
+        Column(Modifier.padding(14.dp)) {
+            Text(value, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+            Text(
+                title,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
+}
+
+@Composable
+private fun RulesScreen() {
+    val context = LocalContext.current
+    var input by remember { mutableStateOf("") }
+    var refresh by remember { mutableIntStateOf(0) }
+    val blocked = remember(refresh) { RuleStore.blockedList() }
+    val allowed = remember(refresh) { RuleStore.allowedList() }
+
+    Column(
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Text("规则", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+
+        OutlinedTextField(
+            value = input,
+            onValueChange = { input = it },
+            label = { Text("域名，例如 ads.example.com") },
+            singleLine = true,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+            modifier = Modifier.fillMaxWidth()
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Button(onClick = {
+                RuleStore.addBlocked(context, input)
+                input = ""
+                refresh++
+            }) { Text("加入黑名单") }
+            TextButton(onClick = {
+                RuleStore.addAllowed(context, input)
+                input = ""
+                refresh++
+            }) { Text("加入白名单") }
+        }
+
+        Text("黑名单 ${blocked.size}", style = MaterialTheme.typography.titleMedium)
+        blocked.take(80).forEach { domain ->
+            Row(
+                Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(domain, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+                TextButton(onClick = {
+                    RuleStore.removeBlocked(context, domain)
+                    refresh++
+                }) { Text("删") }
+            }
+        }
+
+        if (allowed.isNotEmpty()) {
+            Text("白名单 ${allowed.size}", style = MaterialTheme.typography.titleMedium)
+            allowed.forEach { domain ->
+                Row(
+                    Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(domain, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+                    TextButton(onClick = {
+                        RuleStore.removeAllowed(context, domain)
+                        refresh++
+                    }) { Text("删") }
+                }
+            }
+        }
+        Spacer(Modifier.height(24.dp))
+    }
+}
+
+@Composable
+private fun StatsScreen() {
+    val today by AppState.todayBlocked.collectAsState()
+    val total by AppState.totalBlocked.collectAsState()
+    val recent by AppState.recent.collectAsState()
+
+    Column(
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Text("统计", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+        Text("今日 ${today} 次 · 累计 ${total} 次", style = MaterialTheme.typography.bodyLarge)
+
+        Text("拦截明细（只留内存里最近 200 条，不落盘）",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant)
+
+        recent.take(100).forEach { (domain, ts) ->
+            Row(
+                Modifier.fillMaxWidth().padding(vertical = 5.dp),
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(domain, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+                Text(
+                    formatTime(ts),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            HorizontalDivider()
+        }
+    }
+}
+
+@Composable
+private fun SettingsScreen() {
+    var upstream by remember { mutableStateOf(Prefs.upstream()) }
+    var saved by remember { mutableStateOf(false) }
+
+    Column(
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Text("设置", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+
+        OutlinedTextField(
+            value = upstream,
+            onValueChange = { upstream = it; saved = false },
+            label = { Text("上游 DNS") },
+            singleLine = true,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+            modifier = Modifier.fillMaxWidth()
+        )
+        Button(onClick = { Prefs.setUpstream(upstream.trim()); saved = true }) {
+            Text(if (saved) "已保存" else "保存")
+        }
+        Text(
+            "默认 223.5.5.5，改完开关一次生效。",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+
+        HorizontalDivider()
+        Text("已知限制", style = MaterialTheme.typography.titleMedium)
+        Text(
+            "· 系统「私人 DNS」开着会绕过本应用，请改成自动或关闭\n" +
+            "· App 自带 DoH 的解析拦不到\n" +
+            "· 与正片同域名的视频贴片广告拦不到\n" +
+            "· 只处理 IPv4 的 DNS 查询",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+    }
+}
+
+private fun formatTime(ts: Long): String {
+    val fmt = SimpleDateFormat("HH:mm:ss", Locale.getDefault())
+    return fmt.format(Date(ts))
+}
