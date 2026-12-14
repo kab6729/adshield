@@ -4,6 +4,22 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
+// 固定签名：keystore 不放进仓库，由 CI 从 GitHub Secrets 还原到 ADSHIELD_KEYSTORE_FILE。
+val keystorePath = System.getenv("ADSHIELD_KEYSTORE_FILE")
+val storePasswordEnv = System.getenv("ADSHIELD_KEYSTORE_PASSWORD")
+val keyAliasEnv = System.getenv("ADSHIELD_KEY_ALIAS")
+val keyPasswordEnv = System.getenv("ADSHIELD_KEY_PASSWORD")
+val signingReady = !keystorePath.isNullOrBlank() && file(keystorePath).exists() &&
+    !storePasswordEnv.isNullOrBlank() && !keyAliasEnv.isNullOrBlank() && !keyPasswordEnv.isNullOrBlank()
+
+// 缺签名配置时直接失败，绝不悄悄退回随机 debug 签名（那会导致覆盖安装失败）
+if (gradle.startParameter.taskNames.any { it.contains("Release", ignoreCase = true) } && !signingReady) {
+    throw GradleException(
+        "Release 构建需要固定签名：请设置 ADSHIELD_KEYSTORE_FILE / ADSHIELD_KEYSTORE_PASSWORD / " +
+            "ADSHIELD_KEY_ALIAS / ADSHIELD_KEY_PASSWORD（GitHub Secrets）"
+    )
+}
+
 android {
     namespace = "com.xiyue.adshield"
     compileSdk = 36
@@ -12,14 +28,31 @@ android {
         applicationId = "com.xiyue.adshield"
         minSdk = 26
         targetSdk = 36
-        versionCode = 11
-        versionName = "0.2.4"
+        versionCode = 12
+        versionName = "0.2.5"
+    }
+
+    signingConfigs {
+        create("release") {
+            if (signingReady) {
+                storeFile = file(keystorePath!!)
+                storePassword = storePasswordEnv
+                keyAlias = keyAliasEnv
+                keyPassword = keyPasswordEnv
+            }
+        }
     }
 
     buildTypes {
         release {
             isMinifyEnabled = false
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+            if (signingReady) {
+                signingConfig = signingConfigs.getByName("release")
+            }
+        }
+        debug {
+            // 本地调试仍用 debug 签名，不参与发布
         }
     }
 

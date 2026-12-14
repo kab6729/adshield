@@ -9,6 +9,11 @@ on:
 jobs:
   apk:
     runs-on: ubuntu-latest
+    env:
+      ADSHIELD_KEYSTORE_FILE: ${{ github.workspace }}/signing/adshield.p12
+      ADSHIELD_KEYSTORE_PASSWORD: ${{ secrets.ADSHIELD_KEYSTORE_PASSWORD }}
+      ADSHIELD_KEY_ALIAS: ${{ secrets.ADSHIELD_KEY_ALIAS }}
+      ADSHIELD_KEY_PASSWORD: ${{ secrets.ADSHIELD_KEY_PASSWORD }}
     steps:
       - uses: actions/checkout@v4
 
@@ -31,18 +36,41 @@ jobs:
         with:
           gradle-version: '8.14.3'
 
+      - name: Decode signing keystore
+        run: |
+          mkdir -p signing
+          printf '%s' "${{ secrets.ADSHIELD_KEYSTORE_BASE64 }}" | base64 -d > signing/adshield.p12
+          ls -l signing/adshield.p12
+
       - name: Unit tests
         run: gradle :app:testDebugUnitTest --no-daemon --stacktrace
 
-      - name: Assemble debug
-        run: gradle :app:assembleDebug --no-daemon --stacktrace
+      - name: Assemble release
+        run: gradle :app:assembleRelease --no-daemon --stacktrace
 
-      - name: Upload APK
+      - name: Verify signature
+        run: |
+          APK=$(ls app/build/outputs/apk/release/*.apk | head -1)
+          APKSIGNER=$(ls "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1)
+          "$APKSIGNER" verify --print-certs "$APK"
+          SHA=$("$APKSIGNER" verify --print-certs "$APK" | grep -i 'SHA-256' | awk '{print $NF}')
+          echo "APK cert SHA-256: $SHA"
+          EXPECTED="${{ secrets.ADSHIELD_CERT_SHA256 }}"
+          if [ -n "$EXPECTED" ] && [ "${SHA^^}" != "${EXPECTED^^}" ]; then
+            echo "::error::签名证书指纹不一致"
+            exit 1
+          fi
+
+      - name: Upload release APK
         uses: actions/upload-artifact@v4
         with:
-          name: adshield-debug-apk
-          path: app/build/outputs/apk/debug/*.apk
+          name: xiyu-release-apk
+          path: app/build/outputs/apk/release/*.apk
           if-no-files-found: error
+
+      - name: Cleanup keystore
+        if: always()
+        run: rm -rf signing
 
       - name: Upload build reports on failure
         if: failure()
