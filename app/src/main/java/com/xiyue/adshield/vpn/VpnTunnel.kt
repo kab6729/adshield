@@ -123,8 +123,15 @@ class VpnTunnel(
             AppState.pushLog(name, System.currentTimeMillis())
             writeBack(ip.destAddress, ip.sourceAddress, udp.destPort, udp.sourcePort, response)
         } else {
-            val response = forward(query) ?: return
-            writeBack(ip.destAddress, ip.sourceAddress, udp.destPort, udp.sourcePort, response)
+            val response = forward(query)
+            if (response != null) {
+                writeBack(ip.destAddress, ip.sourceAddress, udp.destPort, udp.sourcePort, response)
+            } else {
+                // 上游超时/异常/校验失败：回 SERVFAIL，别让客户端干等到系统超时
+                AppState.countDnsFailure()
+                val sf = Dns.servfail(query) ?: return
+                writeBack(ip.destAddress, ip.sourceAddress, udp.destPort, udp.sourcePort, sf)
+            }
         }
     }
 

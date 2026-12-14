@@ -46,6 +46,26 @@ class WindowAndScanRulesTest {
     }
 
     @Test
+    fun sourceWindowStates() {
+        assertEquals(
+            com.xiyue.adshield.accessibility.SourceWindowState.UNAVAILABLE,
+            com.xiyue.adshield.accessibility.AttributionResolver.sourceWindowState(false, 0, 5)
+        )
+        assertEquals(
+            com.xiyue.adshield.accessibility.SourceWindowState.UNAVAILABLE,
+            com.xiyue.adshield.accessibility.AttributionResolver.sourceWindowState(true, -1, 5)
+        )
+        assertEquals(
+            com.xiyue.adshield.accessibility.SourceWindowState.MISMATCH,
+            com.xiyue.adshield.accessibility.AttributionResolver.sourceWindowState(true, 6, 5)
+        )
+        assertEquals(
+            com.xiyue.adshield.accessibility.SourceWindowState.MATCH,
+            com.xiyue.adshield.accessibility.AttributionResolver.sourceWindowState(true, 5, 5)
+        )
+    }
+
+    @Test
     fun sourceWindowMismatchBlocksAttribution() {
         val r = AttributionResolver.classify(
             eventPackage = "com.leandom.dice",

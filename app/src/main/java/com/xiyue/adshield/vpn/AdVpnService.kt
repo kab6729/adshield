@@ -54,6 +54,10 @@ class AdVpnService : VpnService() {
     @Volatile
     private var userStopping = false
 
+    /** configure() 失败的标记：onDestroy 的清理不能把 ERROR 覆盖成 STOPPED。 */
+    @Volatile
+    private var failedStart = false
+
     override fun onCreate() {
         super.onCreate()
         Prefs.init(this)
@@ -70,13 +74,17 @@ class AdVpnService : VpnService() {
         }
 
         userStopping = false
+        failedStart = false
         startInForeground()
 
         val current = tunnel
         if (current == null || !current.isAlive) {
             val descriptor = configure()
             if (descriptor == null) {
+                failedStart = true
                 AppState.status.value = ProtectionStatus.ERROR
+                AppState.notice.value =
+                    "VPN 启动失败：系统没能建立本地接口（可能被其他 VPN 占用，或权限被撤销）。"
                 stopSelf()
                 return START_NOT_STICKY
             }
@@ -175,7 +183,10 @@ class AdVpnService : VpnService() {
         tunnel = null
         running = false
         AppState.running.value = false
-        AppState.status.value = ProtectionStatus.STOPPED
+        // 启动失败的 ERROR 是给用户看的真实原因，不被清理流程覆盖
+        if (!failedStart) {
+            AppState.status.value = ProtectionStatus.STOPPED
+        }
     }
 
     override fun onRevoke() {

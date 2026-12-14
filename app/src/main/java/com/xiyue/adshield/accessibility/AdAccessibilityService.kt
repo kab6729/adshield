@@ -117,7 +117,11 @@ class AdAccessibilityService : AccessibilityService() {
         } catch (ex: Exception) {
             null
         }
-        val activeRoot = rootInActiveWindow
+        val activeRoot = try {
+            rootInActiveWindow
+        } catch (ex: Exception) {
+            null
+        }
         val rootWindowId = try {
             selectedRoot?.windowId ?: -1
         } catch (ex: Exception) {
@@ -175,7 +179,8 @@ class AdAccessibilityService : AccessibilityService() {
         val actualNodePkg = chosen?.actualNodePackage
         val allowlisted = actualNodePkg != null && actualNodePkg in autoClickApps
         val windowMatched = selectedWindowId != -1 && selectedWindowId == eventWindowId && rootWindowId == eventWindowId
-        val sourceWindowMatched = source == null || sourceWindowId == eventWindowId
+        val sourceState = AttributionResolver.sourceWindowState(source != null, sourceWindowId, eventWindowId)
+        val sourceWindowMatched = sourceState == SourceWindowState.MATCH
         val windowTypeAllowed = AttributionResolver.isWindowTypeAllowed(eventWindow?.type ?: -1)
         val nodeMatched = chosen != null && actualNodePkg != null && actualNodePkg == rootPackage
         val targetMatched = chosen?.target != null &&
@@ -212,6 +217,7 @@ class AdAccessibilityService : AccessibilityService() {
                 attr.finalStatus == AttributionStatus.SYSTEM_PACKAGE ||
                     attr.finalStatus == AttributionStatus.LAUNCHER_PACKAGE -> "WINDOW_NOT_TARGET"
                 !allowlisted -> "PACKAGE_NOT_ALLOWED"
+                sourceState == SourceWindowState.UNAVAILABLE -> "SOURCE_WINDOW_UNAVAILABLE"
                 !sourceWindowMatched -> "SOURCE_WINDOW_MISMATCH"
                 !windowMatched -> "WINDOW_MISMATCH"
                 !windowTypeAllowed -> "WINDOW_TYPE_NOT_ALLOWED"

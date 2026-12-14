@@ -114,7 +114,20 @@ class AttributionResult(
             allowlisted && windowMatched && windowTypeAllowed && nodeMatched && targetMatched
 }
 
+enum class SourceWindowState { MATCH, MISMATCH, UNAVAILABLE }
+
 object AttributionResolver {
+
+    /** 事件来源窗口与事件窗口的关系：只有 MATCH 才允许进入点击流程。 */
+    fun sourceWindowState(
+        sourceAvailable: Boolean,
+        sourceWindowId: Int,
+        eventWindowId: Int,
+    ): SourceWindowState = when {
+        !sourceAvailable || sourceWindowId <= 0 -> SourceWindowState.UNAVAILABLE
+        sourceWindowId == eventWindowId -> SourceWindowState.MATCH
+        else -> SourceWindowState.MISMATCH
+    }
 
     /** 自动点击只允许 TYPE_APPLICATION 窗口；系统/输入法/悬浮层一律禁止。 */
     fun isWindowTypeAllowed(type: Int): Boolean =

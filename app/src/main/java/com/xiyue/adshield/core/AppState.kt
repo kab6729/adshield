@@ -19,6 +19,7 @@ object AppState {
     val todayBlocked = MutableStateFlow(0)
     val totalBlocked = MutableStateFlow(0L)
     val dropped = MutableStateFlow(0L)
+    val dnsFailures = MutableStateFlow(0L)
     val ruleCount = MutableStateFlow(0)
 
     val skipConnected = MutableStateFlow(false)
@@ -103,6 +104,11 @@ object AppState {
     /** 队列满被丢弃的 DNS 请求数——宁可记下来，也不要假装都处理了。 */
     fun countDrop() {
         dropped.update { it + 1 }
+    }
+
+    /** 上游 DNS 超时/异常/响应校验失败次数（已向客户端回 SERVFAIL）。 */
+    fun countDnsFailure() {
+        dnsFailures.update { it + 1 }
     }
 
     private const val MAX_LOGS = 200

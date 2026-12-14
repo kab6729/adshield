@@ -22,6 +22,13 @@ class MainActivity : ComponentActivity() {
         registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
             if (result.resultCode == RESULT_OK) {
                 AdVpnService.start(this)
+            } else {
+                // 用户拒绝授权：必须把 STARTING 收回来，否则开关卡死
+                com.xiyue.adshield.core.AppState.running.value = false
+                com.xiyue.adshield.core.AppState.status.value =
+                    com.xiyue.adshield.core.ProtectionStatus.STOPPED
+                com.xiyue.adshield.core.AppState.notice.value =
+                    "VPN 授权未完成，DNS 过滤没有开启。"
             }
         }
 

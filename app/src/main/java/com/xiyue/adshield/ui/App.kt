@@ -200,6 +200,7 @@ private fun RulesScreen() {
     var input by remember { mutableStateOf("") }
     var refresh by remember { mutableIntStateOf(0) }
     var message by remember { mutableStateOf("") }
+    var query by remember { mutableStateOf("") }
     val blocked = remember(refresh) { RuleStore.blockedList() }
     val allowed = remember(refresh) { RuleStore.allowedList() }
 
@@ -242,8 +243,23 @@ private fun RulesScreen() {
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
 
-        Text("黑名单 ${blocked.size}", style = MaterialTheme.typography.titleMedium)
-        blocked.take(80).forEach { domain ->
+        OutlinedTextField(
+            value = query,
+            onValueChange = { query = it },
+            label = { Text("搜索黑名单 / 白名单") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth()
+        )
+        val q = query.trim().lowercase()
+        val blockedShown = if (q.isEmpty()) blocked else blocked.filter { it.contains(q, ignoreCase = true) }
+        val allowedShown = if (q.isEmpty()) allowed else allowed.filter { it.contains(q, ignoreCase = true) }
+
+        Text(
+            "黑名单 ${blockedShown.size} / ${blocked.size}" +
+                if (blockedShown.size > 200) "（只显示前 200 条，可用搜索缩小）" else "",
+            style = MaterialTheme.typography.titleMedium
+        )
+        blockedShown.take(200).forEach { domain ->
             Row(
                 Modifier.fillMaxWidth().padding(vertical = 4.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -261,9 +277,9 @@ private fun RulesScreen() {
             }
         }
 
-        if (allowed.isNotEmpty()) {
-            Text("白名单 ${allowed.size}", style = MaterialTheme.typography.titleMedium)
-            allowed.forEach { domain ->
+        if (allowedShown.isNotEmpty()) {
+            Text("白名单 ${allowedShown.size} / ${allowed.size}", style = MaterialTheme.typography.titleMedium)
+            allowedShown.forEach { domain ->
                 Row(
                     Modifier.fillMaxWidth().padding(vertical = 4.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -290,6 +306,7 @@ private fun StatsScreen() {
     val today by AppState.todayBlocked.collectAsState()
     val total by AppState.totalBlocked.collectAsState()
     val dropped by AppState.dropped.collectAsState()
+    val dnsFailures by AppState.dnsFailures.collectAsState()
     val recent by AppState.recent.collectAsState()
 
     Column(
@@ -298,6 +315,12 @@ private fun StatsScreen() {
     ) {
         Text("统计", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
         Text("今日 ${today} 次 · 累计 ${total} 次", style = MaterialTheme.typography.bodyLarge)
+        Text(
+            "上游 DNS 故障 ${dnsFailures} 次（已向客户端回 SERVFAIL）",
+            style = MaterialTheme.typography.bodySmall,
+            color = if (dnsFailures > 0) MaterialTheme.colorScheme.error
+            else MaterialTheme.colorScheme.onSurfaceVariant
+        )
         Text(
             if (dropped == 0L) "队列过载 0 次（没堵过）"
             else "队列过载 ${dropped} 次——线程池满了，已回 SERVFAIL，和「拦截」是两回事",
