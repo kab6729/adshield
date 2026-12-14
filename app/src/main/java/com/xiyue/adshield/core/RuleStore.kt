@@ -2,6 +2,7 @@ package com.xiyue.adshield.core
 
 import android.content.Context
 import com.xiyue.adshield.rules.DomainSet
+import com.xiyue.adshield.rules.RuleSubscription
 import java.io.File
 
 enum class RuleAddResult {
@@ -70,6 +71,10 @@ object RuleStore {
     private var blockRaw: MutableList<String> = ArrayList(SEED)
     private var allowRaw: MutableList<String> = ArrayList()
 
+    /** 订阅缓存里的域名（来自 RuleSubscription 的 sub_*.txt）。 */
+    @Volatile
+    private var subscriptionDomains: Set<String> = emptySet()
+
     @Synchronized
     fun init(ctx: Context) {
         val dir = ctx.filesDir
@@ -77,6 +82,22 @@ object RuleStore {
         val af = File(dir, ALLOW_FILE)
         blockRaw = loadOrDefault(bf, SEED.toMutableList())
         allowRaw = loadOrDefault(af, ArrayList())
+        subscriptionDomains = try {
+            RuleSubscription.cachedDomains(ctx)
+        } catch (e: Exception) {
+            emptySet()
+        }
+        rebuild()
+    }
+
+    /** 订阅更新/删除后由 RuleSubscription 调用：重新读取缓存并合并。 */
+    @Synchronized
+    fun reloadSubscriptions(ctx: Context) {
+        subscriptionDomains = try {
+            RuleSubscription.cachedDomains(ctx)
+        } catch (e: Exception) {
+            emptySet()
+        }
         rebuild()
     }
 
@@ -142,9 +163,17 @@ object RuleStore {
         }
     }
 
+    /**
+     * 合并来源：用户黑名单（首次启动/损坏恢复时已含种子）+ 所有订阅缓存。
+     * 种子不再每次强制并回，这样用户删掉的种子规则不会被复活。
+     * 白名单仍然单独一份，isBlocked 里优先放行。
+     */
     @Synchronized
     private fun rebuild() {
-        blocked = DomainSet(blockRaw)
+        val merged = LinkedHashSet<String>(blockRaw.size + subscriptionDomains.size)
+        merged.addAll(blockRaw)
+        merged.addAll(subscriptionDomains)
+        blocked = DomainSet(merged)
         allowed = DomainSet(allowRaw)
         AppState.ruleCount.value = blocked.size
     }
@@ -207,7 +236,7 @@ object RuleStore {
         return true
     }
 
-    fun blockedList(): List<String> = blocked.toSortedList().take(500)
+    fun blockedList(): List<String> = blocked.toSortedList()
 
     fun allowedList(): List<String> = allowed.toSortedList()
 }

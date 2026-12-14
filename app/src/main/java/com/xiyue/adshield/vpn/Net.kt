@@ -113,6 +113,41 @@ object Ip4 {
         return sum.inv() and 0xFFFF
     }
 
+    /**
+     * 通用传输层校验和（伪首部 + 段内容）。TCP 与 UDP 都用它，
+     * 计算时把校验和字段当 0，返回值 0 时用 0xFFFF。
+     */
+    fun transportChecksum(
+        sourceAddress: ByteArray,
+        destAddress: ByteArray,
+        protocol: Int,
+        buf: ByteArray,
+        offset: Int,
+        length: Int,
+    ): Int {
+        var sum = 0
+        var i = 0
+        while (i < 4) {
+            sum += ((sourceAddress[i].toInt() and 0xFF) shl 8) or (sourceAddress[i + 1].toInt() and 0xFF)
+            sum += ((destAddress[i].toInt() and 0xFF) shl 8) or (destAddress[i + 1].toInt() and 0xFF)
+            i += 2
+        }
+        sum += protocol
+        sum += length
+
+        var j = offset
+        val end = offset + length
+        while (j + 1 < end) {
+            sum += ((buf[j].toInt() and 0xFF) shl 8) or (buf[j + 1].toInt() and 0xFF)
+            j += 2
+        }
+        if (j < end) sum += (buf[j].toInt() and 0xFF) shl 8
+
+        while ((sum shr 16) != 0) sum = (sum and 0xFFFF) + (sum shr 16)
+        // 返回原始反码（可能为 0）；构造方需要把 0 写成 0xFFFF，验算方直接判 == 0
+        return sum.inv() and 0xFFFF
+    }
+
     private fun udpChecksum(
         src: ByteArray,
         dst: ByteArray,

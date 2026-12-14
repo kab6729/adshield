@@ -8,9 +8,12 @@ import com.xiyue.adshield.core.RuleStore
 import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.IOException
+import java.io.InputStream
 import java.net.DatagramPacket
 import java.net.DatagramSocket
 import java.net.InetAddress
+import java.net.InetSocketAddress
+import java.net.Socket
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.RejectedExecutionHandler
 import java.util.concurrent.ThreadPoolExecutor
@@ -34,6 +37,16 @@ class VpnTunnel(
     private var input: FileInputStream? = null
     private var output: FileOutputStream? = null
     private val outputLock = Any()
+
+    /** 虚拟 DNS 地址：192.0.2.2（只路由这一个 /32） */
+    private val dnsServerAddress = byteArrayOf(192.toByte(), 0, 2, 2)
+
+    /** TCP/53 的最小应答端（连接状态、序号、长度前缀重组都在 TcpDns.kt 里） */
+    private val tcpDns = TcpDnsResponder(
+        serverAddress = dnsServerAddress,
+        writer = { packet -> writeRaw(packet) },
+        resolver = { query -> resolveTcpQuery(query) },
+    )
 
     /** 队列满时不再无声丢弃：计数一次，并回一个 SERVFAIL，客户端立刻重试。 */
     private val rejectionHandler = RejectedExecutionHandler { runnable, _ ->
@@ -109,6 +122,19 @@ class VpnTunnel(
 
     private fun handle(packet: ByteArray) {
         val ip = Ip4.parse(packet) ?: return
+        if (ip.protocol == 6) {
+            val seg = Tcp.parse(packet, ip.headerLength, ip.totalLength) ?: return
+            if (seg.dstPort != 53) return
+            tcpDns.onPacket(
+                clientAddress = ip.sourceAddress,
+                clientPort = seg.srcPort,
+                seq = seg.seq,
+                ack = seg.ack,
+                flags = seg.flags,
+                payload = seg.payload,
+            )
+            return
+        }
         if (ip.protocol != 17) return
         val udp = Udp.parse(packet, ip.headerLength, ip.totalLength) ?: return
         if (udp.destPort != 53) return
@@ -168,6 +194,88 @@ class VpnTunnel(
         }
     }
 
+    /** TCP DNS 查询：命中规则回 NXDOMAIN，否则走上游（UDP，TC=1 时用 TCP 重查）。 */
+    private fun resolveTcpQuery(query: ByteArray): ByteArray? {
+        if (!Dns.isQuery(query)) return null
+        val name = Dns.questionName(query)
+        if (name != null && RuleStore.isBlocked(name)) {
+            val response = Dns.nxdomain(query) ?: return null
+            Prefs.countBlocked()
+            AppState.pushLog(name, System.currentTimeMillis())
+            return response
+        }
+
+        val response = forward(query)
+        if (response != null) {
+            if (!isTruncated(response)) return response
+            // 上游 UDP 响应被截断：用 TCP 向上游重查同一条查询
+            val full = forwardTcp(query)
+            if (full != null && Dns.isResponseFor(query, full)) return full
+        }
+        AppState.countDnsFailure()
+        return Dns.servfail(query)
+    }
+
+    private fun isTruncated(response: ByteArray): Boolean =
+        response.size >= 12 && (response[2].toInt() and 0x02) != 0
+
+    /** 上游 TCP 查询（同一上游 IP:53），先 protect 防止绕回自己的 VPN。 */
+    private fun forwardTcp(query: ByteArray): ByteArray? {
+        val host = Prefs.upstream()
+        if (!com.xiyue.adshield.util.IpValidator.isValidIpv4(host)) return null
+        val address = try {
+            InetAddress.getByName(host)
+        } catch (e: Exception) {
+            return null
+        }
+        var socket: Socket? = null
+        return try {
+            socket = Socket()
+            if (!service.protect(socket)) return null
+            socket.soTimeout = 3000
+            socket.connect(InetSocketAddress(address, 53), 3000)
+            val out = socket.getOutputStream()
+            out.write(frameDns(query))
+            out.flush()
+            val input = socket.getInputStream()
+            val lenBytes = readFully(input, 2) ?: return null
+            val len = ((lenBytes[0].toInt() and 0xFF) shl 8) or (lenBytes[1].toInt() and 0xFF)
+            if (len <= 0) return null
+            readFully(input, len)
+        } catch (e: Exception) {
+            null
+        } finally {
+            try {
+                socket?.close()
+            } catch (ignored: Exception) {
+            }
+        }
+    }
+
+    private fun readFully(input: InputStream, n: Int): ByteArray? {
+        if (n <= 0 || n > 65535) return null
+        val buf = ByteArray(n)
+        var off = 0
+        while (off < n) {
+            val r = input.read(buf, off, n - off)
+            if (r <= 0) return null
+            off += r
+        }
+        return buf
+    }
+
+    private fun writeRaw(packet: ByteArray) {
+        val out = output ?: return
+        synchronized(outputLock) {
+            try {
+                out.write(packet)
+                out.flush()
+            } catch (e: IOException) {
+                // 隧道已关
+            }
+        }
+    }
+
     private fun writeBack(
         sourceAddress: ByteArray,
         destAddress: ByteArray,
@@ -190,6 +298,10 @@ class VpnTunnel(
     fun shutdown() {
         cleanStop = true
         active = false
+        try {
+            tcpDns.close()
+        } catch (ignored: Exception) {
+        }
         try {
             pfd.close()
         } catch (ignored: Exception) {

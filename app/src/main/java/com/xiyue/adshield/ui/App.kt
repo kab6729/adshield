@@ -33,6 +33,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -48,12 +49,17 @@ import com.xiyue.adshield.core.Prefs
 import com.xiyue.adshield.core.ProtectionStatus
 import com.xiyue.adshield.core.RuleAddResult
 import com.xiyue.adshield.core.RuleStore
+import com.xiyue.adshield.rules.RuleSubscription
+import com.xiyue.adshield.rules.SubscriptionInfo
 import com.xiyue.adshield.util.AppList
 import com.xiyue.adshield.util.InstalledApp
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 private val TABS = listOf("首页", "规则", "统计", "跳过", "设置")
 
@@ -201,8 +207,17 @@ private fun RulesScreen() {
     var refresh by remember { mutableIntStateOf(0) }
     var message by remember { mutableStateOf("") }
     var query by remember { mutableStateOf("") }
+    var subUrl by remember { mutableStateOf("") }
+    var subs by remember { mutableStateOf<List<SubscriptionInfo>>(emptyList()) }
+    var busy by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
     val blocked = remember(refresh) { RuleStore.blockedList() }
     val allowed = remember(refresh) { RuleStore.allowedList() }
+
+    LaunchedEffect(refresh) {
+        subs = withContext(Dispatchers.IO) { RuleSubscription.subscriptions(context) }
+    }
+
 
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),
@@ -241,6 +256,85 @@ private fun RulesScreen() {
         if (message.isNotEmpty()) {
             Text(message, style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+
+        Text("规则订阅", style = MaterialTheme.typography.titleMedium)
+        Text(
+            "hosts 格式的广告域名列表。下载失败会保留上一份有效规则，不会清空。",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedTextField(
+                value = subUrl,
+                onValueChange = { subUrl = it },
+                label = { Text("订阅地址 https://…") },
+                singleLine = true,
+                modifier = Modifier.weight(1f)
+            )
+            TextButton(enabled = !busy, onClick = {
+                val url = subUrl.trim()
+                scope.launch {
+                    busy = true
+                    val result = withContext(Dispatchers.IO) {
+                        if (!RuleSubscription.addSubscription(context, url)) {
+                            "地址无效（需要 http/https 链接）"
+                        } else {
+                            val st = RuleSubscription.updateSubscription(context, url)
+                            st
+                        }
+                    }
+                    message = result
+                    if (result.startsWith("成功")) subUrl = ""
+                    busy = false
+                    refresh++
+                }
+            }) { Text("添加并更新") }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            TextButton(enabled = !busy && subs.isNotEmpty(), onClick = {
+                scope.launch {
+                    busy = true
+                    message = withContext(Dispatchers.IO) { RuleSubscription.updateAllSubscriptions(context) }
+                    busy = false
+                    refresh++
+                }
+            }) { Text(if (busy) "更新中…" else "全部更新") }
+        }
+        subs.forEach { s ->
+            Column(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+                Text(
+                    s.url,
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Text(
+                    s.domainCount.toString() + " 条 · " + s.lastStatus +
+                        if (s.lastUpdated > 0) " · " + formatTime(s.lastUpdated) else "",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Row {
+                    TextButton(enabled = !busy, onClick = {
+                        scope.launch {
+                            busy = true
+                            message = withContext(Dispatchers.IO) {
+                                RuleSubscription.updateSubscription(context, s.url)
+                            }
+                            busy = false
+                            refresh++
+                        }
+                    }) { Text("更新") }
+                    TextButton(enabled = !busy, onClick = {
+                        scope.launch {
+                            withContext(Dispatchers.IO) { RuleSubscription.removeSubscription(context, s.url) }
+                            message = "已删除订阅（不影响手动规则）"
+                            refresh++
+                        }
+                    }) { Text("删除") }
+                }
+            }
+            HorizontalDivider()
         }
 
         OutlinedTextField(
