@@ -94,19 +94,22 @@ class AdVpnService : VpnService() {
     }
 
     private fun onTunnelStarted(generation: Int) {
-        if (!registry.isCurrent(generation)) return
-        running = true
-        AppState.running.value = true
-        AppState.status.value = ProtectionStatus.RUNNING
+        // 校验与写状态必须在同一临界区，否则检查通过后仍可能被新隧道抢先
+        registry.runIfCurrent(generation) {
+            running = true
+            AppState.running.value = true
+            AppState.status.value = ProtectionStatus.RUNNING
+        }
     }
 
     private fun onTunnelExited(generation: Int, error: Boolean) {
-        // 关键：过期代际不许改状态，否则会覆盖新隧道
-        if (!registry.isCurrent(generation)) return
-        tunnel = null
-        running = false
-        AppState.running.value = false
-        AppState.status.value = if (error) ProtectionStatus.ERROR else ProtectionStatus.STOPPED
+        registry.runIfCurrent(generation) {
+            tunnel = null
+            running = false
+            AppState.running.value = false
+            AppState.status.value =
+                if (error) ProtectionStatus.ERROR else ProtectionStatus.STOPPED
+        }
     }
 
     private fun configure(): ParcelFileDescriptor? {

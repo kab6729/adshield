@@ -15,7 +15,6 @@ import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.RejectedExecutionHandler
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicLong
 
 class VpnTunnel(
     private val service: VpnService,
@@ -36,11 +35,12 @@ class VpnTunnel(
     private var output: FileOutputStream? = null
     private val outputLock = Any()
 
-    private val dropped = AtomicLong(0)
-
-    private val rejectionHandler = RejectedExecutionHandler { _, _ ->
-        dropped.incrementAndGet()
+    /** 队列满时不再无声丢弃：计数一次，并回一个 SERVFAIL，客户端立刻重试。 */
+    private val rejectionHandler = RejectedExecutionHandler { runnable, _ ->
         AppState.countDrop()
+        if (runnable is QueryTask) {
+            handleOverloaded(runnable.packet)
+        }
     }
 
     private val pool = ThreadPoolExecutor(
@@ -68,7 +68,7 @@ class VpnTunnel(
                 }
                 if (n <= 0) continue
                 val packet = buffer.copyOf(n)
-                pool.execute { handle(packet) }
+                pool.execute(QueryTask(packet))
             }
         } catch (e: Exception) {
             failed = true
@@ -91,6 +91,20 @@ class VpnTunnel(
             }
             onExited(generation, failed || !cleanStop)
         }
+    }
+
+    private inner class QueryTask(val packet: ByteArray) : Runnable {
+        override fun run() = handle(packet)
+    }
+
+    /** 队列拥堵：我们能做的不是转出去，而是让客户端别干等。 */
+    private fun handleOverloaded(packet: ByteArray) {
+        val ip = Ip4.parse(packet) ?: return
+        if (ip.protocol != 17) return
+        val udp = Udp.parse(packet, ip.headerLength, ip.totalLength) ?: return
+        if (udp.destPort != 53) return
+        val response = Dns.servfail(udp.payload) ?: return
+        writeBack(ip.destAddress, ip.sourceAddress, udp.destPort, udp.sourcePort, response)
     }
 
     private fun handle(packet: ByteArray) {

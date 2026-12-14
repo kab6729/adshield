@@ -174,9 +174,13 @@ object Dns {
         return sb.toString().lowercase()
     }
 
+    /** 队列拥堵时回 SERVFAIL，让客户端立刻重试，而不是干等到超时。 */
+    fun servfail(query: ByteArray): ByteArray? = errorResponse(query, 2)
+
     /** 伪造 NXDOMAIN：保留问题段，清掉 answer/authority/additional。 */
-    fun nxdomain(query: ByteArray): ByteArray? {
-        if (query.size < HEADER_SIZE + 5) return null
+    fun nxdomain(query: ByteArray): ByteArray? = errorResponse(query, 3)
+
+    private fun errorResponse(query: ByteArray, rcode: Int): ByteArray? {
         val qdCount = ((query[4].toInt() and 0xFF) shl 8) or (query[5].toInt() and 0xFF)
         if (qdCount < 1) return null
 
@@ -195,7 +199,7 @@ object Dns {
 
         val out = query.copyOf(questionEnd)
         out[2] = (query[2].toInt() or 0x80).toByte()
-        out[3] = ((query[3].toInt() and 0x70) or 0x80 or 0x03).toByte()
+        out[3] = ((query[3].toInt() and 0x70) or 0x80 or (rcode and 0x0F)).toByte()
         out[6] = 0
         out[7] = 0
         out[8] = 0
