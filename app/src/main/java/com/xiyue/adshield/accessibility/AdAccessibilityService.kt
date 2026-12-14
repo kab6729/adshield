@@ -76,47 +76,41 @@ class AdAccessibilityService : AccessibilityService() {
         val autoClickApps = Prefs.autoClickApps()
         val dryRun = Prefs.skipDryRun()
 
-        val match = RuleEngine.find(root, pkg, excluded, autoClickApps)
-        if (match != null) {
-            val now = SystemClock.uptimeMillis()
-            if (pkg == lastPackage && match.label == lastLabel && now - lastActionAt < 1500) return
+        val result = RuleEngine.scan(root, pkg, excluded, autoClickApps) ?: return
+        val now = SystemClock.uptimeMillis()
+        val signature = result.decision.rule.id + "|" + result.decision.label
+        if (pkg == lastPackage && signature == lastLabel && now - lastActionAt < 1500) return
 
+        val viewId = result.target?.viewIdResourceName ?: ""
+
+        if (result.clickable && result.decision.autoClick) {
             if (dryRun) {
-                AppState.pushSkip(pkg, match.rule.id, match.label, "", clicked = false, reason = "Dry Run：仅记录")
-                lastActionAt = now
-                lastLabel = match.label
-                lastPackage = pkg
-                return
+                AppState.pushSkip(pkg, result.decision.rule.id, result.decision.label,
+                    viewId, clicked = false, reason = "Dry Run：" + result.reason)
+            } else {
+                val ok = try {
+                    result.target!!.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+                } catch (ex: Exception) {
+                    false
+                }
+                AppState.pushSkip(
+                    pkg, result.decision.rule.id, result.decision.label, viewId,
+                    clicked = ok,
+                    reason = if (ok) result.reason else "点击失败（节点失效或不可点）"
+                )
             }
-
-            val ok = try {
-                match.node.performAction(AccessibilityNodeInfo.ACTION_CLICK)
-            } catch (ex: Exception) {
-                false
-            }
-            AppState.pushSkip(
-                pkg, match.rule.id, match.label, match.node.viewIdResourceName,
-                clicked = ok,
-                reason = if (ok) match.reason else "点击失败（节点失效或不可点）"
-            )
-            if (ok) {
-                lastActionAt = now
-                lastLabel = match.label
-                lastPackage = pkg
-            }
+            lastActionAt = now
+            lastLabel = signature
+            lastPackage = pkg
             return
         }
 
-        // 没有强匹配时，记下弱匹配，方便核对我到底看到了什么
-        val weak = RuleEngine.describeAny(root, pkg, excluded, autoClickApps)
-        if (weak != null) {
-            val now = SystemClock.uptimeMillis()
-            if (pkg == lastPackage && weak.label == lastLabel && now - lastActionAt < 3000) return
-            AppState.pushSkip(pkg, weak.rule.id, weak.label, "", clicked = false, reason = weak.reason)
-            lastActionAt = now
-            lastLabel = weak.label
-            lastPackage = pkg
-        }
+        // 强匹配被卡住（未授权 / 不可见 / 无点击目标）或弱匹配：只记录，不点击
+        AppState.pushSkip(pkg, result.decision.rule.id, result.decision.label,
+            viewId, clicked = false, reason = result.reason)
+        lastActionAt = now
+        lastLabel = signature
+        lastPackage = pkg
     }
 
     private fun isScreenOn(): Boolean {
