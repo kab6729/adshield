@@ -4,6 +4,7 @@ import com.xiyue.adshield.vpn.Dns
 import com.xiyue.adshield.vpn.Ip4
 import com.xiyue.adshield.vpn.Udp
 import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
