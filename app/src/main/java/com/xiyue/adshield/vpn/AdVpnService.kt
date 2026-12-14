@@ -109,8 +109,8 @@ class AdVpnService : VpnService() {
             PendingIntent.FLAG_IMMUTABLE
         )
         return NotificationCompat.Builder(this, CHANNEL_ID)
-            .setContentTitle("AdShield 正在拦截")
-            .setContentText("DNS 过滤已开启")
+            .setContentTitle(getString(R.string.notification_title))
+            .setContentText(getString(R.string.notification_text))
             .setSmallIcon(android.R.drawable.ic_lock_lock)
             .setOngoing(true)
             .setContentIntent(contentIntent)
@@ -123,7 +123,7 @@ class AdVpnService : VpnService() {
         if (manager.getNotificationChannel(CHANNEL_ID) != null) return
         val channel = NotificationChannel(
             CHANNEL_ID,
-            "AdShield",
+            "汐屿",
             NotificationManager.IMPORTANCE_LOW
         )
         manager.createNotificationChannel(channel)

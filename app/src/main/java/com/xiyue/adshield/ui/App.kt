@@ -87,7 +87,7 @@ private fun DashboardScreen(onToggle: (Boolean) -> Unit) {
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        Text("AdShield", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+        Text("汐屿", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
         Text(
             if (running) "DNS 过滤运行中" else "未开启",
             style = MaterialTheme.typography.bodyMedium,

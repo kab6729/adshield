@@ -1,4 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">AdShield</string>
+    <string name="app_name">汐屿</string>
+    <string name="notification_title">汐屿 · 正在拦截</string>
+    <string name="notification_text">DNS 过滤已开启</string>
 </resources>
