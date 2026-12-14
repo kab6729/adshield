@@ -246,6 +246,7 @@ private fun RulesScreen() {
 private fun StatsScreen() {
     val today by AppState.todayBlocked.collectAsState()
     val total by AppState.totalBlocked.collectAsState()
+    val dropped by AppState.dropped.collectAsState()
     val recent by AppState.recent.collectAsState()
 
     Column(
@@ -254,6 +255,13 @@ private fun StatsScreen() {
     ) {
         Text("统计", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
         Text("今日 ${today} 次 · 累计 ${total} 次", style = MaterialTheme.typography.bodyLarge)
+        Text(
+            if (dropped == 0L) "异常丢弃 0 次（队列没堵过）"
+            else "异常丢弃 ${dropped} 次——这是队列拥堵丢的请求，和「拦截」是两回事",
+            style = MaterialTheme.typography.bodySmall,
+            color = if (dropped > 0) MaterialTheme.colorScheme.error
+            else MaterialTheme.colorScheme.onSurfaceVariant
+        )
 
         Text("拦截明细（只留内存里最近 200 条，不落盘）",
             style = MaterialTheme.typography.bodySmall,

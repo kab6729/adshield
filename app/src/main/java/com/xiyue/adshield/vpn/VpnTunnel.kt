@@ -20,62 +20,59 @@ import java.util.concurrent.atomic.AtomicLong
 class VpnTunnel(
     private val service: VpnService,
     private val pfd: ParcelFileDescriptor,
+    private val generation: Int,
+    private val onStarted: (Int) -> Unit,
+    private val onExited: (Int, Boolean) -> Unit,
 ) : Thread("Xiyu-Tunnel") {
 
     @Volatile
     private var active = true
 
+    /** 真正干净地停下来（shutdown 调用），而不是读到 IO 异常。 */
+    @Volatile
+    private var cleanStop = false
+
     private var input: FileInputStream? = null
     private var output: FileOutputStream? = null
     private val outputLock = Any()
 
-    /** 隧道退出（正常或异常）时回调，让服务把状态清干净。 */
-    @Volatile
-    var onExit: (() -> Unit)? = null
-
     private val dropped = AtomicLong(0)
 
     private val rejectionHandler = RejectedExecutionHandler { _, _ ->
-        // 队列满：不丢得无声无息，至少计数，UI 上能看到。
         dropped.incrementAndGet()
         AppState.countDrop()
     }
 
     private val pool = ThreadPoolExecutor(
         2, 8, 30, TimeUnit.SECONDS,
-        LinkedBlockingQueue(128),
+        LinkedBlockingQueue<Runnable>(128),
         rejectionHandler
     )
 
     override fun run() {
+        var failed = false
         try {
             val inStream = FileInputStream(pfd.fileDescriptor)
             val outStream = FileOutputStream(pfd.fileDescriptor)
             input = inStream
             output = outStream
-
-            AdVpnService.running = true
-            AppState.running.value = true
-            AppState.status.value = com.xiyue.adshield.core.ProtectionStatus.RUNNING
+            onStarted(generation)
 
             val buffer = ByteArray(32768)
             while (active) {
                 val n = try {
                     inStream.read(buffer)
                 } catch (e: IOException) {
+                    failed = true
                     break
                 }
                 if (n <= 0) continue
                 val packet = buffer.copyOf(n)
                 pool.execute { handle(packet) }
             }
+        } catch (e: Exception) {
+            failed = true
         } finally {
-            // 无论是正常停止还是读到 IO 异常退出，都要把状态收干净
-            AdVpnService.running = false
-            AppState.running.value = false
-            if (AppState.status.value == com.xiyue.adshield.core.ProtectionStatus.RUNNING) {
-                AppState.status.value = com.xiyue.adshield.core.ProtectionStatus.STOPPED
-            }
             try {
                 pool.shutdownNow()
             } catch (ignored: Exception) {
@@ -92,7 +89,7 @@ class VpnTunnel(
                 output?.close()
             } catch (ignored: Exception) {
             }
-            onExit?.invoke()
+            onExited(generation, failed || !cleanStop)
         }
     }
 
@@ -127,7 +124,6 @@ class VpnTunnel(
         var socket: DatagramSocket? = null
         return try {
             socket = DatagramSocket()
-            // protect 失败说明查询会绕回自己的 VPN，直接放弃，别造成回环
             if (!service.protect(socket)) return null
             socket.soTimeout = 3000
             socket.send(DatagramPacket(query, query.size, address, 53))
@@ -165,6 +161,7 @@ class VpnTunnel(
     }
 
     fun shutdown() {
+        cleanStop = true
         active = false
         try {
             pfd.close()

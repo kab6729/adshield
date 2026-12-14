@@ -18,6 +18,7 @@ import com.xiyue.adshield.core.AppState
 import com.xiyue.adshield.core.Prefs
 import com.xiyue.adshield.core.ProtectionStatus
 import com.xiyue.adshield.core.RuleStore
+import com.xiyue.adshield.core.TunnelRegistry
 
 class AdVpnService : VpnService() {
 
@@ -44,6 +45,9 @@ class AdVpnService : VpnService() {
         }
     }
 
+    /** 每个隧道实例一个代际号，旧实例的回调一律忽略。 */
+    private val registry = TunnelRegistry()
+
     @Volatile
     private var tunnel: VpnTunnel? = null
 
@@ -68,7 +72,6 @@ class AdVpnService : VpnService() {
         userStopping = false
         startInForeground()
 
-        // 关键：不能只看 tunnel 是否为 null。线程异常退出后对象还在，但已经死了。
         val current = tunnel
         if (current == null || !current.isAlive) {
             val descriptor = configure()
@@ -77,25 +80,33 @@ class AdVpnService : VpnService() {
                 stopSelf()
                 return START_NOT_STICKY
             }
+            val generation = registry.next()
             AppState.status.value = ProtectionStatus.STARTING
-            tunnel = VpnTunnel(this, descriptor).also { t ->
-                t.onExit = { onTunnelExit(t) }
-                t.start()
-            }
+            tunnel = VpnTunnel(
+                this,
+                descriptor,
+                generation,
+                ::onTunnelStarted,
+                ::onTunnelExited,
+            ).also { it.start() }
         }
         return START_STICKY
     }
 
-    private fun onTunnelExit(exited: VpnTunnel) {
-        // 线程自己退出了：把引用清掉，下一次 onStartCommand 才能重建
-        if (tunnel === exited) {
-            tunnel = null
-        }
+    private fun onTunnelStarted(generation: Int) {
+        if (!registry.isCurrent(generation)) return
+        running = true
+        AppState.running.value = true
+        AppState.status.value = ProtectionStatus.RUNNING
+    }
+
+    private fun onTunnelExited(generation: Int, error: Boolean) {
+        // 关键：过期代际不许改状态，否则会覆盖新隧道
+        if (!registry.isCurrent(generation)) return
+        tunnel = null
+        running = false
         AppState.running.value = false
-        if (!userStopping) {
-            // 非用户主动停止：标记异常，UI 上提示重开
-            AppState.status.value = ProtectionStatus.ERROR
-        }
+        AppState.status.value = if (error) ProtectionStatus.ERROR else ProtectionStatus.STOPPED
     }
 
     private fun configure(): ParcelFileDescriptor? {
@@ -156,6 +167,7 @@ class AdVpnService : VpnService() {
     }
 
     private fun shutdown() {
+        registry.invalidate()
         tunnel?.shutdown()
         tunnel = null
         running = false
