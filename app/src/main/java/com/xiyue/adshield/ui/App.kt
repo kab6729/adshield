@@ -91,6 +91,7 @@ private fun DashboardScreen(onToggle: (Boolean) -> Unit) {
     val total by AppState.totalBlocked.collectAsState()
     val rules by AppState.ruleCount.collectAsState()
     val recent by AppState.recent.collectAsState()
+    val notice by AppState.notice.collectAsState()
 
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),
@@ -111,6 +112,14 @@ private fun DashboardScreen(onToggle: (Boolean) -> Unit) {
                 MaterialTheme.colorScheme.onSurfaceVariant
             }
         )
+
+        if (notice.isNotEmpty()) {
+            Text(
+                notice,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.error
+            )
+        }
 
         Card(Modifier.fillMaxWidth()) {
             Row(
@@ -320,6 +329,9 @@ private fun SkipScreen() {
     var dryRun by remember { mutableStateOf(Prefs.skipDryRun()) }
     var serviceOn by remember { mutableStateOf(AdAccessibilityService.isEnabled(context)) }
     val recent by AppState.skipRecent.collectAsState()
+    var excluded by remember { mutableStateOf(Prefs.excludedPackages()) }
+    var newPkg by remember { mutableStateOf("") }
+    var msg by remember { mutableStateOf("") }
 
     LaunchedEffect(Unit) {
         while (true) {
@@ -333,8 +345,17 @@ private fun SkipScreen() {
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         Text("跳过广告", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+
+        if (dryRun) {
+            Text(
+                "仅记录，不执行操作",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.primary
+            )
+        }
+
         Text(
-            if (serviceOn) "无障碍服务已开启" else "无障碍服务未开启，点了也不会生效",
+            if (serviceOn) "无障碍服务已授权" else "无障碍服务未授权，点了也不会生效",
             style = MaterialTheme.typography.bodyMedium,
             color = if (serviceOn) MaterialTheme.colorScheme.onSurfaceVariant
             else MaterialTheme.colorScheme.error
@@ -363,7 +384,7 @@ private fun SkipScreen() {
                     Column(Modifier.weight(1f)) {
                         Text("自动跳过", style = MaterialTheme.typography.titleSmall)
                         Text(
-                            "只点「跳过 / 关闭」这类按钮",
+                            "默认关闭。打开后才会开始识别",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -382,7 +403,7 @@ private fun SkipScreen() {
                     Column(Modifier.weight(1f)) {
                         Text("只记录不点击", style = MaterialTheme.typography.titleSmall)
                         Text(
-                            "先跑几天看看会点哪里，确认没问题再关掉",
+                            "默认开启。先看日志确认规则，再关掉它才会真的点",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -395,15 +416,59 @@ private fun SkipScreen() {
             }
         }
 
+        Text("排除的应用", style = MaterialTheme.typography.titleMedium)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedTextField(
+                value = newPkg,
+                onValueChange = { newPkg = it },
+                label = { Text("包名，例如 com.example.app") },
+                singleLine = true,
+                modifier = Modifier.weight(1f)
+            )
+            TextButton(onClick = {
+                if (Prefs.addExcluded(newPkg)) {
+                    excluded = Prefs.excludedPackages()
+                    newPkg = ""
+                    msg = "已排除"
+                } else {
+                    msg = "包名格式不对"
+                }
+            }) { Text("排除") }
+        }
+        if (msg.isNotEmpty()) {
+            Text(msg, style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        excluded.forEach { pkg ->
+            Row(
+                Modifier.fillMaxWidth().padding(vertical = 3.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(pkg, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+                TextButton(onClick = {
+                    Prefs.removeExcluded(pkg)
+                    excluded = Prefs.excludedPackages()
+                }) { Text("恢复") }
+            }
+        }
+
         Text("安全边界", style = MaterialTheme.typography.titleMedium)
         Text(
-            "支付、购买、确认、授权、下载、领取这类按钮永远不会被点。" +
-                "规则只认「跳过 / 关闭」这几个标签，认不出来就不动。",
+            "只有「跳过广告 / 关闭广告」这类语义明确的文字才会被点。单独的「跳过」「关闭」「x」只记录不点击。" +
+                "支付、购买、确认、授权、下载、领取这类按钮永远不会被点；认不出来就不动。",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
 
-        Text("最近动作", style = MaterialTheme.typography.titleMedium)
+        Row(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text("最近动作", style = MaterialTheme.typography.titleMedium)
+            TextButton(onClick = { AppState.clearSkipLog() }) { Text("清空") }
+        }
         if (recent.isEmpty()) {
             Text(
                 "还没有记录。去开个带开屏广告的 App 试试。",
@@ -412,20 +477,25 @@ private fun SkipScreen() {
             )
         } else {
             recent.forEach { entry ->
-                Row(
-                    Modifier.fillMaxWidth().padding(vertical = 5.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Column(Modifier.weight(1f)) {
-                        Text(entry.pkg, style = MaterialTheme.typography.bodySmall)
+                Column(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(entry.pkg, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
                         Text(
-                            (if (entry.clicked) "点掉了「" else "命中「") + entry.label + "」",
+                            formatTime(entry.ts),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                     Text(
-                        formatTime(entry.ts),
+                        (if (entry.clicked) "已点击「" else "未点击「") + entry.label + "」 · " + entry.ruleId,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Text(
+                        entry.reason + if (entry.viewId.isNotEmpty()) " · " + entry.viewId.substringAfterLast("/") else "",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )

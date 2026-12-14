@@ -18,7 +18,6 @@ class AdAccessibilityService : AccessibilityService() {
         var connected: Boolean = false
             internal set
 
-        /** 系统里这个无障碍服务是否被用户打开。 */
         fun isEnabled(context: Context): Boolean {
             val manager = context.getSystemService(android.view.accessibility.AccessibilityManager::class.java)
                 ?: return false
@@ -49,7 +48,6 @@ class AdAccessibilityService : AccessibilityService() {
     }
 
     override fun onInterrupt() {
-        // 不需要中断处理
     }
 
     override fun onDestroy() {
@@ -71,30 +69,49 @@ class AdAccessibilityService : AccessibilityService() {
         if (pkg == packageName) return
 
         val root = rootInActiveWindow ?: return
-        val match = RuleEngine.find(root, pkg) ?: return
+        val excluded = Prefs.excludedPackages()
+        val dryRun = Prefs.skipDryRun()
 
-        // 同一个按钮 1.5 秒内不重复点
-        val now = SystemClock.uptimeMillis()
-        if (pkg == lastPackage && match.label == lastLabel && now - lastActionAt < 1500) return
+        val match = RuleEngine.find(root, pkg, excluded)
+        if (match != null) {
+            val now = SystemClock.uptimeMillis()
+            if (pkg == lastPackage && match.label == lastLabel && now - lastActionAt < 1500) return
 
-        if (Prefs.skipDryRun()) {
-            AppState.pushSkip(pkg, match.label, clicked = false)
-            lastActionAt = now
-            lastLabel = match.label
-            lastPackage = pkg
+            if (dryRun) {
+                AppState.pushSkip(pkg, match.rule.id, match.label, "", clicked = false, reason = "Dry Run：仅记录")
+                lastActionAt = now
+                lastLabel = match.label
+                lastPackage = pkg
+                return
+            }
+
+            val ok = try {
+                match.node.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+            } catch (ex: Exception) {
+                false
+            }
+            AppState.pushSkip(
+                pkg, match.rule.id, match.label, match.node.viewIdResourceName,
+                clicked = ok,
+                reason = if (ok) match.reason else "点击失败（节点失效或不可点）"
+            )
+            if (ok) {
+                lastActionAt = now
+                lastLabel = match.label
+                lastPackage = pkg
+            }
             return
         }
 
-        val ok = try {
-            match.node.performAction(AccessibilityNodeInfo.ACTION_CLICK)
-        } catch (ex: Exception) {
-            false
-        }
-        if (ok) {
+        // 没有强匹配时，记下弱匹配，方便核对我到底看到了什么
+        val weak = RuleEngine.describeWeak(root, pkg, excluded)
+        if (weak != null) {
+            val now = SystemClock.uptimeMillis()
+            if (pkg == lastPackage && weak.label == lastLabel && now - lastActionAt < 3000) return
+            AppState.pushSkip(pkg, weak.rule.id, weak.label, "", clicked = false, reason = weak.reason)
             lastActionAt = now
-            lastLabel = match.label
+            lastLabel = weak.label
             lastPackage = pkg
-            AppState.pushSkip(pkg, match.label, clicked = true)
         }
     }
 

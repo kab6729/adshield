@@ -12,6 +12,7 @@ object Prefs {
     private const val KEY_DAY_COUNT = "day_count"
     private const val KEY_SKIP = "skip_enabled"
     private const val KEY_DRY = "skip_dry_run"
+    private const val KEY_EXCLUDED = "excluded_packages"
 
     private lateinit var sp: SharedPreferences
 
@@ -27,20 +28,40 @@ object Prefs {
 
     fun upstream(): String = sp.getString(KEY_UPSTREAM, "223.5.5.5") ?: "223.5.5.5"
 
-    fun skipEnabled(): Boolean = sp.getBoolean(KEY_SKIP, true)
+    /** 默认关闭：用户明确开启前，什么都不做。 */
+    fun skipEnabled(): Boolean = sp.getBoolean(KEY_SKIP, false)
 
     fun setSkipEnabled(value: Boolean) {
         sp.edit().putBoolean(KEY_SKIP, value).apply()
     }
 
-    /** 只记录匹配结果、不真的点击，用来验证规则。 */
-    fun skipDryRun(): Boolean = sp.getBoolean(KEY_DRY, false)
+    /** 默认开启：先只记录，确认规则没毛病再由用户关掉。 */
+    fun skipDryRun(): Boolean = sp.getBoolean(KEY_DRY, true)
 
     fun setSkipDryRun(value: Boolean) {
         sp.edit().putBoolean(KEY_DRY, value).apply()
     }
 
     /** 只接受合法 IPv4；返回 false 让 UI 提示，而不是悄悄存进去一个坏地址。 */
+    /** 用户排除的应用：这些应用里任何规则都不生效。 */
+    fun excludedPackages(): Set<String> =
+        sp.getStringSet(KEY_EXCLUDED, emptySet())?.toSet() ?: emptySet()
+
+    fun addExcluded(pkg: String): Boolean {
+        val p = pkg.trim()
+        if (p.isEmpty() || p.any { it.isWhitespace() }) return false
+        val set = HashSet(excludedPackages())
+        set.add(p)
+        sp.edit().putStringSet(KEY_EXCLUDED, set).apply()
+        return true
+    }
+
+    fun removeExcluded(pkg: String) {
+        val set = HashSet(excludedPackages())
+        set.remove(pkg)
+        sp.edit().putStringSet(KEY_EXCLUDED, set).apply()
+    }
+
     fun setUpstream(host: String): Boolean {
         val h = host.trim()
         if (!IpValidator.isValidIpv4(h)) return false

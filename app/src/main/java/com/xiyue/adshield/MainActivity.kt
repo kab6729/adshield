@@ -54,6 +54,15 @@ class MainActivity : ComponentActivity() {
             AdVpnService.stop(this)
             return
         }
+        // Android 同一时刻只允许一个 VPN：别人占着隧道时不要硬抢
+        if (otherVpnActive()) {
+            com.xiyue.adshield.core.AppState.status.value =
+                com.xiyue.adshield.core.ProtectionStatus.STOPPED
+            com.xiyue.adshield.core.AppState.notice.value =
+                "检测到其他 VPN 正在运行。Android 同一时间只允许一个 VPN，请先关掉它再开启 DNS 过滤。"
+            return
+        }
+        com.xiyue.adshield.core.AppState.notice.value = ""
         com.xiyue.adshield.core.AppState.status.value =
             com.xiyue.adshield.core.ProtectionStatus.STARTING
         val intent = VpnService.prepare(this)
@@ -62,5 +71,13 @@ class MainActivity : ComponentActivity() {
         } else {
             AdVpnService.start(this)
         }
+    }
+
+    /** 系统里存在 VPN 传输、但不是我们自己在跑：多半是别的 VPN 占着。 */
+    private fun otherVpnActive(): Boolean {
+        val cm = getSystemService(android.net.ConnectivityManager::class.java) ?: return false
+        val network = cm.activeNetwork ?: return false
+        val caps = cm.getNetworkCapabilities(network) ?: return false
+        return caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_VPN) && !AdVpnService.running
     }
 }

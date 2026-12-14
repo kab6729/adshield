@@ -181,6 +181,8 @@ class AdVpnService : VpnService() {
     override fun onRevoke() {
         userStopping = true
         shutdown()
+        AppState.status.value = ProtectionStatus.ERROR
+        AppState.notice.value = "VPN 被其他应用接管或被系统撤销，DNS 过滤已停止。无障碍跳过不受影响。"
         stopSelf()
         super.onRevoke()
     }
