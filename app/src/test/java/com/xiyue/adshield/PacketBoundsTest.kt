@@ -62,7 +62,7 @@ class PacketBoundsTest {
     fun rejectsUdpLengthBeyondIpPayload() {
         val p = good()
         p[24] = 0x7F
-        p[25] = 0xFF
+        p[25] = 0xFF.toByte()
         val ip = Ip4.parse(p)
         assertNotNull(ip)
         assertNull(Udp.parse(p, ip!!.headerLength, ip.totalLength))
