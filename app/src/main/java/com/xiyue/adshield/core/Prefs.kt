@@ -19,6 +19,10 @@ object Prefs {
 
     private lateinit var sp: SharedPreferences
 
+    /** 迁移写盘失败时，用内存兜底保持安全状态（不点击、只记录）。 */
+    @Volatile
+    private var migrationFailed: Boolean = false
+
     fun init(ctx: Context) {
         if (!::sp.isInitialized) {
             sp = ctx.getSharedPreferences(NAME, Context.MODE_PRIVATE)
@@ -37,25 +41,32 @@ object Prefs {
     private fun migrateIfNeeded() {
         val version = sp.getInt(KEY_SCHEMA, 1)
         if (version < SCHEMA) {
-            sp.edit()
+            val ok = sp.edit()
                 .putBoolean(KEY_SKIP, false)
                 .putBoolean(KEY_DRY, true)
                 .putInt(KEY_SCHEMA, SCHEMA)
                 .commit()
+            // commit 返回 false 时旧 schema 保持原样，下次启动重试；
+            // 同时内存里强制安全值，避免这次会话跑在旧配置上。
+            migrationFailed = !ok
+        } else {
+            migrationFailed = false
         }
     }
 
     fun upstream(): String = sp.getString(KEY_UPSTREAM, "223.5.5.5") ?: "223.5.5.5"
 
     /** 默认关闭：用户明确开启前，什么都不做。 */
-    fun skipEnabled(): Boolean = sp.getBoolean(KEY_SKIP, false)
+    fun skipEnabled(): Boolean =
+        if (migrationFailed) false else sp.getBoolean(KEY_SKIP, false)
 
     fun setSkipEnabled(value: Boolean) {
         sp.edit().putBoolean(KEY_SKIP, value).apply()
     }
 
     /** 默认开启：先只记录，确认规则没毛病再由用户关掉。 */
-    fun skipDryRun(): Boolean = sp.getBoolean(KEY_DRY, true)
+    fun skipDryRun(): Boolean =
+        if (migrationFailed) true else sp.getBoolean(KEY_DRY, true)
 
     fun setSkipDryRun(value: Boolean) {
         sp.edit().putBoolean(KEY_DRY, value).apply()

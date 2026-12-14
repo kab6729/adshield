@@ -8,10 +8,12 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.HorizontalDivider
@@ -45,6 +47,8 @@ import com.xiyue.adshield.core.Prefs
 import com.xiyue.adshield.core.ProtectionStatus
 import com.xiyue.adshield.core.RuleAddResult
 import com.xiyue.adshield.core.RuleStore
+import com.xiyue.adshield.util.AppList
+import com.xiyue.adshield.util.InstalledApp
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -331,9 +335,9 @@ private fun SkipScreen() {
     val recent by AppState.skipRecent.collectAsState()
     var excluded by remember { mutableStateOf(Prefs.excludedPackages()) }
     var autoApps by remember { mutableStateOf(Prefs.autoClickApps()) }
-    var newPkg by remember { mutableStateOf("") }
-    var newAutoPkg by remember { mutableStateOf("") }
     var msg by remember { mutableStateOf("") }
+    var pickerFor by remember { mutableStateOf("") }
+    var installed by remember { mutableStateOf<List<InstalledApp>>(emptyList()) }
 
     LaunchedEffect(Unit) {
         while (true) {
@@ -420,35 +424,28 @@ private fun SkipScreen() {
 
         Text("允许自动点击的应用", style = MaterialTheme.typography.titleMedium)
         Text(
-            "默认所有应用都只记录、不点击。把确认过的应用包名加到这里，强匹配才会真的点。",
+            "默认所有应用都只记录、不点击。只有从下面选中的应用，强匹配才会真的点。",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedTextField(
-                value = newAutoPkg,
-                onValueChange = { newAutoPkg = it },
-                label = { Text("包名") },
-                singleLine = true,
-                modifier = Modifier.weight(1f)
-            )
-            TextButton(onClick = {
-                if (Prefs.addAutoClickApp(newAutoPkg)) {
-                    autoApps = Prefs.autoClickApps()
-                    newAutoPkg = ""
-                    msg = "已允许自动点击"
-                } else {
-                    msg = "包名格式不对"
-                }
-            }) { Text("允许") }
-        }
+        Button(onClick = {
+            if (installed.isEmpty()) installed = AppList.load(context)
+            pickerFor = "allow"
+        }) { Text("选择允许的应用") }
         autoApps.forEach { pkg ->
+            val label = installed.firstOrNull { it.pkg == pkg }?.label
             Row(
                 Modifier.fillMaxWidth().padding(vertical = 3.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(pkg, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+                Column(Modifier.weight(1f)) {
+                    Text(label ?: pkg, style = MaterialTheme.typography.bodySmall)
+                    if (label != null) {
+                        Text(pkg, style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
                 TextButton(onClick = {
                     Prefs.removeAutoClickApp(pkg)
                     autoApps = Prefs.autoClickApps()
@@ -457,35 +454,24 @@ private fun SkipScreen() {
         }
 
         Text("排除的应用", style = MaterialTheme.typography.titleMedium)
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedTextField(
-                value = newPkg,
-                onValueChange = { newPkg = it },
-                label = { Text("包名，例如 com.example.app") },
-                singleLine = true,
-                modifier = Modifier.weight(1f)
-            )
-            TextButton(onClick = {
-                if (Prefs.addExcluded(newPkg)) {
-                    excluded = Prefs.excludedPackages()
-                    newPkg = ""
-                    msg = "已排除"
-                } else {
-                    msg = "包名格式不对"
-                }
-            }) { Text("排除") }
-        }
-        if (msg.isNotEmpty()) {
-            Text(msg, style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
+        Button(onClick = {
+            if (installed.isEmpty()) installed = AppList.load(context)
+            pickerFor = "exclude"
+        }) { Text("选择要排除的应用") }
         excluded.forEach { pkg ->
+            val label = installed.firstOrNull { it.pkg == pkg }?.label
             Row(
                 Modifier.fillMaxWidth().padding(vertical = 3.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(pkg, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+                Column(Modifier.weight(1f)) {
+                    Text(label ?: pkg, style = MaterialTheme.typography.bodySmall)
+                    if (label != null) {
+                        Text(pkg, style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
                 TextButton(onClick = {
                     Prefs.removeExcluded(pkg)
                     excluded = Prefs.excludedPackages()
@@ -544,6 +530,62 @@ private fun SkipScreen() {
                 HorizontalDivider()
             }
         }
+    }
+
+    if (pickerFor.isNotEmpty()) {
+        var query by remember(pickerFor) { mutableStateOf("") }
+        val shown = installed.filter {
+            it.label.contains(query, ignoreCase = true) ||
+                it.pkg.contains(query, ignoreCase = true)
+        }
+        AlertDialog(
+            onDismissRequest = { pickerFor = "" },
+            confirmButton = {
+                TextButton(onClick = { pickerFor = "" }) { Text("完成") }
+            },
+            title = { Text(if (pickerFor == "allow") "允许自动点击" else "排除应用") },
+            text = {
+                Column(Modifier.heightIn(max = 420.dp)) {
+                    OutlinedTextField(
+                        value = query,
+                        onValueChange = { query = it },
+                        label = { Text("搜索应用") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Column(Modifier.verticalScroll(rememberScrollState()).padding(top = 8.dp)) {
+                        shown.take(200).forEach { app ->
+                            val selected =
+                                if (pickerFor == "allow") app.pkg in autoApps else app.pkg in excluded
+                            Row(
+                                Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(Modifier.weight(1f)) {
+                                    Text(app.label, style = MaterialTheme.typography.bodyMedium)
+                                    Text(
+                                        app.pkg,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                TextButton(onClick = {
+                                    if (pickerFor == "allow") {
+                                        if (selected) Prefs.removeAutoClickApp(app.pkg)
+                                        else Prefs.addAutoClickApp(app.pkg)
+                                        autoApps = Prefs.autoClickApps()
+                                    } else {
+                                        if (selected) Prefs.removeExcluded(app.pkg)
+                                        else Prefs.addExcluded(app.pkg)
+                                        excluded = Prefs.excludedPackages()
+                                    }
+                                }) { Text(if (selected) "已选" else "选择") }
+                            }
+                        }
+                    }
+                }
+            }
+        )
     }
 }
 
