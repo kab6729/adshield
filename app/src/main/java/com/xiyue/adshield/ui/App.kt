@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -340,6 +341,7 @@ private fun SkipScreen() {
     var installed by remember { mutableStateOf<List<InstalledApp>>(emptyList()) }
     var diagnosticMode by remember { mutableStateOf(Prefs.diagnosticMode()) }
     val diagnostics by AppState.diagnostics.collectAsState()
+    var expandedDiag by remember { mutableStateOf(-1L) }
 
     LaunchedEffect(Unit) {
         while (true) {
@@ -470,7 +472,12 @@ private fun SkipScreen() {
             )
         } else {
             diagnostics.take(8).forEach { d ->
-                Column(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
+                val expanded = expandedDiag == d.time
+                val first = d.candidates.firstOrNull()
+                Column(
+                    Modifier.fillMaxWidth().padding(vertical = 6.dp)
+                        .clickable { expandedDiag = if (expanded) -1L else d.time }
+                ) {
                     Text(
                         formatTime(d.time) + " · " + d.decision + " · " + d.attribution,
                         style = MaterialTheme.typography.bodySmall,
@@ -480,25 +487,110 @@ private fun SkipScreen() {
                         "事件包 " + (d.eventPackage ?: "?") + " / 根 " + (d.rootPackage ?: "?"),
                         style = MaterialTheme.typography.bodySmall
                     )
-                    val c = d.candidates.firstOrNull()
-                    if (c != null) {
+                    Text(
+                        "窗口 事件=" + d.eventWindowId + " → 选中=" + d.selectedWindowId +
+                            " → 根=" + d.rootWindowId,
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    Text(
+                        "关系 " + d.windowRelation,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    if (first != null) {
                         Text(
-                            "节点包 " + (c.nodePackage ?: "?") + " · " + c.ruleId + " · " +
-                                "text=" + (c.text ?: "-") + " · desc=" + (c.description ?: "-"),
+                            "首候选 " + (first.actualNodePackage ?: "null(来源 " + first.packageSource + ")") +
+                                " · " + first.ruleId + " · text=" + (first.text ?: "-") +
+                                " · desc=" + (first.description ?: "-"),
                             style = MaterialTheme.typography.bodySmall
                         )
-                        Text(
-                            "可见=${c.visible} 可点=${c.clickable} 目标=${c.targetFound} 来源=${c.labelSource} " +
-                                "规则数=${d.candidates.size}",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
                     }
+                    Text(
+                        "候选 显示=" + d.displayedCandidateCount +
+                            " 强=" + d.strongCandidateCount + " 弱=" + d.weakCandidateCount +
+                            " 扫描节点=" + d.visitedNodes +
+                            if (d.scanTruncated) " · 已截断：" + d.truncationReason else "",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (d.scanTruncated) MaterialTheme.colorScheme.error
+                        else MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                     Text(
                         d.actionTaken + " · " + d.reason,
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+
+                    if (expanded) {
+                        Text(
+                            "— 事件来源：可用=" + d.eventSourceAvailable +
+                                " 包=" + (d.eventSourcePackage ?: "?") +
+                                " 窗口=" + d.eventSourceWindowId +
+                                " 可见=" + d.eventSourceVisible +
+                                " 可点=" + d.eventSourceClickable +
+                                " 启用=" + d.eventSourceEnabled,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Text(
+                            "  文字=" + (d.eventSourceText ?: "-") +
+                                " viewId=" + (d.eventSourceViewId ?: "-") +
+                                " class=" + (d.eventSourceClassName ?: "-"),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        d.windows.forEach { w ->
+                            Text(
+                                "窗口 #" + w.id + " " + w.typeName + "(" + w.type + ") layer=" + w.layer +
+                                    " active=" + w.active + " focused=" + w.focused +
+                                    " root=" + (w.rootPackage ?: "?") +
+                                    " rootAvail=" + w.rootAvailable,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        d.candidates.forEachIndexed { i, c ->
+                            Text(
+                                "候选#" + (i + 1) + " [" + c.strength + "] " + c.ruleId +
+                                    " label=" + c.label + " 来源=" + c.labelSource,
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                            Text(
+                                "  nodePkg=" + (c.actualNodePackage ?: "null") +
+                                    " 规则用=" + (c.effectiveRulePackage ?: "-") +
+                                    " 来源=" + c.packageSource,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Text(
+                                "  text=" + (c.text ?: "-") + " desc=" + (c.description ?: "-"),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Text(
+                                "  viewId=" + (c.viewId ?: "-") + " class=" + (c.className ?: "-"),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Text(
+                                "  visible=" + c.visible + " clickable=" + c.clickable +
+                                    " enabled=" + c.enabled + " focusable=" + c.focusable +
+                                    " bounds=" + c.bounds,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Text(
+                                "  targetFound=" + c.targetFound + " targetPkg=" + (c.targetPackage ?: "-") +
+                                    " · " + c.reason,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Text(
+                            "归属原因：" + d.attributionReason,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                 }
                 HorizontalDivider()
             }

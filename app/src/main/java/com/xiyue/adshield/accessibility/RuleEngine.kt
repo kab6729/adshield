@@ -4,7 +4,6 @@ import android.view.accessibility.AccessibilityNodeInfo
 
 object RuleEngine {
 
-    /** 命中这些词一律不点。 */
     private val FORBIDDEN = listOf(
         "支付", "购买", "确认", "允许", "同意", "安装", "下载", "领取",
         "开通", "充值", "订阅", "登录", "授权", "取消订单", "退出", "删除", "清除",
@@ -15,6 +14,7 @@ object RuleEngine {
     const val MAX_DEPTH = 30
     const val MAX_ANCESTOR_DEPTH = 6
     const val MAX_CANDIDATES = 20
+    const val MAX_WEAK_CANDIDATES = 20
 
     class Decision(
         val rule: AdRule,
@@ -27,7 +27,9 @@ object RuleEngine {
         val node: AccessibilityNodeInfo,
         val target: AccessibilityNodeInfo?,
         val decision: Decision,
-        val nodePackage: String?,
+        val actualNodePackage: String?,
+        val effectiveRulePackage: String?,
+        val packageSource: PackageSource,
         val text: String?,
         val description: String?,
         val viewId: String?,
@@ -40,7 +42,9 @@ object RuleEngine {
         val labelSource: String,
     ) {
         fun toSummary(): CandidateSummary = CandidateSummary(
-            nodePackage = nodePackage,
+            actualNodePackage = actualNodePackage,
+            effectiveRulePackage = effectiveRulePackage,
+            packageSource = packageSource,
             text = text,
             description = description,
             viewId = viewId,
@@ -65,6 +69,15 @@ object RuleEngine {
             },
         )
     }
+
+    class ScanOutcome(
+        val candidates: List<Candidate>,
+        val visitedNodes: Int,
+        val strongCount: Int,
+        val weakCount: Int,
+        val scanTruncated: Boolean,
+        val truncationReason: String,
+    )
 
     fun decide(
         packageName: String,
@@ -102,24 +115,34 @@ object RuleEngine {
     }
 
     /**
-     * 扫描整棵可访问树，收集所有匹配候选（最多 MAX_CANDIDATES 条），
-     * 不再「找到第一个就停」——强匹配和弱匹配都保留下来供诊断。
+     * 扫描整棵树（节点预算 2000），分别收集强/弱候选：
+     *  - 弱匹配再多也不会让扫描提前停，强匹配优先保留；
+     *  - 节点自己的包名缺失时，actualNodePackage 保持 null，规则匹配用 effectiveRulePackage 并标注来源；
+     *  - 扫到预算上限或深度截断时明确报告 scanTruncated。
      */
     fun collect(
         root: AccessibilityNodeInfo,
         fallbackPackage: String?,
         excludedPackages: Set<String>,
         autoClickApps: Set<String> = emptySet(),
-    ): List<Candidate> {
-        val result = ArrayList<Candidate>()
+    ): ScanOutcome {
+        val strongList = ArrayList<Candidate>()
+        val weakList = ArrayList<Candidate>()
+        var strongCount = 0
+        var weakCount = 0
         var visited = 0
+        var depthTruncated = false
+
         val queue = ArrayDeque<Pair<AccessibilityNodeInfo, Int>>()
         queue.add(root to 0)
 
-        while (queue.isNotEmpty() && visited < MAX_NODES && result.size < MAX_CANDIDATES) {
+        while (queue.isNotEmpty() && visited < MAX_NODES) {
             val (node, depth) = queue.removeFirst()
             visited++
-            if (depth > MAX_DEPTH) continue
+            if (depth > MAX_DEPTH) {
+                depthTruncated = true
+                continue
+            }
 
             val textRaw = node.text?.toString()
             val descRaw = node.contentDescription?.toString()
@@ -128,17 +151,24 @@ object RuleEngine {
             val label = normalize(text, desc)
 
             if (label != null) {
-                val nodePkg = node.packageName?.toString() ?: fallbackPackage
-                if (nodePkg != null) {
+                val actualPkg = node.packageName?.toString()?.takeIf { it.isNotBlank() }
+                val effectivePkg = actualPkg ?: fallbackPackage
+                val source = when {
+                    actualPkg != null -> PackageSource.NODE_REPORTED
+                    fallbackPackage != null -> PackageSource.ROOT_FALLBACK
+                    else -> PackageSource.UNAVAILABLE
+                }
+                if (effectivePkg != null) {
                     val decision = decide(
-                        nodePkg, label, node.viewIdResourceName,
+                        effectivePkg, label, node.viewIdResourceName,
                         excludedPackages, autoClickApps
                     )
                     if (decision != null) {
                         val visible = node.isVisibleToUser
                         val target = if (
                             decision.autoClick && visible &&
-                            decision.rule.strength == RuleStrength.STRONG
+                            decision.rule.strength == RuleStrength.STRONG &&
+                            source == PackageSource.NODE_REPORTED
                         ) clickableSelfOrAncestor(node) else null
 
                         val bounds = try {
@@ -149,24 +179,32 @@ object RuleEngine {
                             ""
                         }
 
-                        result.add(
-                            Candidate(
-                                node = node,
-                                target = target,
-                                decision = decision,
-                                nodePackage = nodePkg,
-                                text = text,
-                                description = desc,
-                                viewId = node.viewIdResourceName,
-                                className = node.className?.toString(),
-                                visible = visible,
-                                clickable = node.isClickable,
-                                enabled = node.isEnabled,
-                                focusable = node.isFocusable,
-                                bounds = bounds,
-                                labelSource = if (text != null && label == text.lowercase()) "text" else "description",
-                            )
+                        val candidate = Candidate(
+                            node = node,
+                            target = target,
+                            decision = decision,
+                            actualNodePackage = actualPkg,
+                            effectiveRulePackage = effectivePkg,
+                            packageSource = source,
+                            text = text,
+                            description = desc,
+                            viewId = node.viewIdResourceName,
+                            className = node.className?.toString(),
+                            visible = visible,
+                            clickable = node.isClickable,
+                            enabled = node.isEnabled,
+                            focusable = node.isFocusable,
+                            bounds = bounds,
+                            labelSource = if (text != null && label == text.lowercase()) "text" else "description",
                         )
+
+                        if (decision.rule.strength == RuleStrength.STRONG) {
+                            strongCount++
+                            if (strongList.size < MAX_CANDIDATES) strongList.add(candidate)
+                        } else {
+                            weakCount++
+                            if (weakList.size < MAX_WEAK_CANDIDATES) weakList.add(candidate)
+                        }
                     }
                 }
             }
@@ -180,10 +218,30 @@ object RuleEngine {
                 queue.add(child to depth + 1)
             }
         }
-        return result
+
+        val truncated = visited >= MAX_NODES || depthTruncated
+        val reason = when {
+            visited >= MAX_NODES -> "达到节点扫描上限 ${MAX_NODES}，后面可能还有未扫到的节点"
+            depthTruncated -> "超过最大深度 ${MAX_DEPTH}，深层子树未扫描"
+            else -> ""
+        }
+
+        val combined = ArrayList<Candidate>(strongList)
+        for (w in weakList) {
+            if (combined.size >= MAX_CANDIDATES) break
+            combined.add(w)
+        }
+
+        return ScanOutcome(
+            candidates = combined,
+            visitedNodes = visited,
+            strongCount = strongCount,
+            weakCount = weakCount,
+            scanTruncated = truncated,
+            truncationReason = reason,
+        )
     }
 
-    /** text 可能非空但全是空白；此时要回退到 contentDescription。 */
     fun normalize(text: String?, contentDescription: String? = null): String? {
         val t = text?.trim()?.lowercase()
         if (!t.isNullOrEmpty()) return t
@@ -214,7 +272,6 @@ object RuleEngine {
         return null
     }
 
-    /** 内置规则。STRONG 才允许自动点击；其余只记录。 */
     fun builtInRules(): List<AdRule> = listOf(
         AdRule(
             id = "skip-ad-strong",

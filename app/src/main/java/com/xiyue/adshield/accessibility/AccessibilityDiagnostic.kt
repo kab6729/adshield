@@ -1,20 +1,30 @@
 package com.xiyue.adshield.accessibility
 
-/**
- * 诊断记录：解释「这条日志是从哪来的」。
- * 三个包名分开存，绝不合并成一个 packageName。
- */
+/** 节点包名是从哪来的：只有 NODE_REPORTED 才算真实证据。 */
+enum class PackageSource {
+    NODE_REPORTED,
+    ROOT_FALLBACK,
+    EVENT_FALLBACK,
+    UNAVAILABLE,
+}
+
 data class WindowSummary(
     val id: Int,
     val type: Int,
+    val typeName: String,
     val layer: Int,
     val active: Boolean,
     val focused: Boolean,
     val rootPackage: String?,
+    val rootAvailable: Boolean,
 )
 
 data class CandidateSummary(
-    val nodePackage: String?,
+    /** 节点自己报告的包名，缺失就是 null，绝不拿别的包名来填。 */
+    val actualNodePackage: String?,
+    /** 规则匹配时实际使用的包名（actual 缺失时可能回退）。 */
+    val effectiveRulePackage: String?,
+    val packageSource: PackageSource,
     val text: String?,
     val description: String?,
     val viewId: String?,
@@ -24,7 +34,7 @@ data class CandidateSummary(
     val enabled: Boolean,
     val focusable: Boolean,
     val bounds: String,
-    val labelSource: String,   // text / description
+    val labelSource: String,
     val label: String,
     val ruleId: String,
     val strength: String,
@@ -38,62 +48,126 @@ data class AccessibilityDiagnostic(
     val eventType: String,
     val eventPackage: String?,
     val rootPackage: String?,
+    val eventWindowId: Int,
     val eventSourceAvailable: Boolean,
     val eventSourcePackage: String?,
+    val eventSourceWindowId: Int,
     val eventSourceText: String?,
     val eventSourceViewId: String?,
-    val relation: String,        // EVENT_ROOT_PACKAGE_MATCH / MISMATCH / ROOT_UNAVAILABLE / EVENT_SOURCE_UNAVAILABLE
-    val attribution: String,     // AttributionStatus.name
+    val eventSourceClassName: String?,
+    val eventSourceVisible: Boolean,
+    val eventSourceClickable: Boolean,
+    val eventSourceEnabled: Boolean,
+    val rootWindowId: Int,
+    val selectedWindowId: Int,
+    val windowRelation: String,
+    val attribution: String,
     val attributionReason: String,
     val windows: List<WindowSummary>,
     val candidates: List<CandidateSummary>,
+    val visitedNodes: Int,
+    val strongCandidateCount: Int,
+    val weakCandidateCount: Int,
+    val displayedCandidateCount: Int,
+    val scanTruncated: Boolean,
+    val truncationReason: String,
     val decision: String,
     val actionTaken: String,
     val reason: String,
 )
 
 enum class AttributionStatus {
-    VERIFIED_TARGET_APP,
-    VERIFIED_OTHER_APP,
-    SYSTEM_WINDOW,
-    LAUNCHER_WINDOW,
-    POSSIBLE_ASSOCIATED_APP,
+    PACKAGE_CONSISTENT,
+    ALLOWLISTED_PACKAGE,
+    SYSTEM_PACKAGE,
+    LAUNCHER_PACKAGE,
     UNKNOWN,
     MISMATCH,
 }
 
+/**
+ * 归属判断：把「包名一致」「在用户白名单里」「系统/桌面窗口」「窗口关联」分开，
+ * 不再用一个 VERIFIED_TARGET_APP 糊过去。
+ */
+class AttributionResult(
+    val packageConsistency: String,
+    val packageSource: PackageSource,
+    val allowlisted: Boolean,
+    val systemPackage: Boolean,
+    val launcherPackage: Boolean,
+    val windowMatched: Boolean,
+    val nodeMatched: Boolean,
+    val targetMatched: Boolean,
+    val finalStatus: AttributionStatus,
+    val reason: String,
+) {
+    /** 只有全部满足才允许进入点击流程。 */
+    fun canAutoClick(): Boolean =
+        finalStatus == AttributionStatus.ALLOWLISTED_PACKAGE &&
+            packageConsistency == "CONSISTENT" &&
+            packageSource == PackageSource.NODE_REPORTED &&
+            allowlisted && windowMatched && nodeMatched && targetMatched
+}
+
 object AttributionResolver {
 
-    private val SYSTEM_WINDOWS = setOf(
+    private val SYSTEM_PACKAGES = setOf(
         "android", "com.android.systemui", "com.android.settings",
         "com.android.inputmethod.latin", "com.sohu.inputmethod.sogou",
     )
 
-    /**
-     * 纯逻辑归属判断，方便单元测试。
-     * 三个包名不一致就是 MISMATCH；拿不到就是 UNKNOWN。
-     * launcher 用「名字里带 launcher」这种明确启发式标记，只用于诊断，不会因此获得点击权限。
-     */
-    fun classify(eventPackage: String?, rootPackage: String?, nodePackage: String?): Pair<AttributionStatus, String> {
-        if (eventPackage.isNullOrBlank() || rootPackage.isNullOrBlank() || nodePackage.isNullOrBlank()) {
-            return AttributionStatus.UNKNOWN to "事件/根节点/匹配节点包名缺失，归属未知"
+    fun classify(
+        eventPackage: String?,
+        rootPackage: String?,
+        actualNodePackage: String?,
+        nodePackageSource: PackageSource,
+        allowlisted: Boolean,
+        windowMatched: Boolean,
+        nodeMatched: Boolean,
+        targetMatched: Boolean,
+    ): AttributionResult {
+        val missing = eventPackage.isNullOrBlank() ||
+            rootPackage.isNullOrBlank() ||
+            actualNodePackage.isNullOrBlank()
+        val consistency = when {
+            missing -> "UNKNOWN"
+            eventPackage == rootPackage && rootPackage == actualNodePackage -> "CONSISTENT"
+            else -> "MISMATCH"
         }
-        if (eventPackage != rootPackage) {
-            return AttributionStatus.MISMATCH to "事件包名与根节点包名不一致"
-        }
-        if (rootPackage != nodePackage) {
-            return AttributionStatus.MISMATCH to "根节点包名与匹配节点包名不一致"
-        }
-        if (nodePackage in SYSTEM_WINDOWS) {
-            return AttributionStatus.SYSTEM_WINDOW to "系统窗口，不是广告目标应用"
-        }
-        if (nodePackage.contains("launcher", ignoreCase = true)) {
-            return AttributionStatus.LAUNCHER_WINDOW to "桌面窗口（按包名启发式判断），不是广告目标应用"
-        }
-        return AttributionStatus.VERIFIED_TARGET_APP to "事件/根节点/节点包名一致"
-    }
+        val system = actualNodePackage != null && actualNodePackage in SYSTEM_PACKAGES
+        val launcher = actualNodePackage != null && actualNodePackage.contains("launcher", ignoreCase = true)
 
-    /** 只有 VERIFIED_TARGET_APP 才允许进入自动点击验证。 */
-    fun canAutoClick(status: AttributionStatus): Boolean =
-        status == AttributionStatus.VERIFIED_TARGET_APP
+        val status = when {
+            consistency == "MISMATCH" -> AttributionStatus.MISMATCH
+            consistency == "UNKNOWN" || nodePackageSource != PackageSource.NODE_REPORTED -> AttributionStatus.UNKNOWN
+            system -> AttributionStatus.SYSTEM_PACKAGE
+            launcher -> AttributionStatus.LAUNCHER_PACKAGE
+            allowlisted -> AttributionStatus.ALLOWLISTED_PACKAGE
+            else -> AttributionStatus.PACKAGE_CONSISTENT
+        }
+
+        val reason = when (status) {
+            AttributionStatus.MISMATCH -> "事件/根节点/节点包名不一致"
+            AttributionStatus.UNKNOWN -> "包名缺失或节点包名不是节点自己报告的，归属未知"
+            AttributionStatus.SYSTEM_PACKAGE -> "系统窗口，不是广告目标应用"
+            AttributionStatus.LAUNCHER_PACKAGE -> "桌面窗口（按包名启发式判断），不是广告目标应用"
+            AttributionStatus.PACKAGE_CONSISTENT -> "包名一致，但应用未授权自动点击"
+            AttributionStatus.ALLOWLISTED_PACKAGE ->
+                if (windowMatched && nodeMatched && targetMatched) "包名一致且在白名单内"
+                else "包名一致且在白名单内，但窗口/节点/目标校验未通过"
+        }
+
+        return AttributionResult(
+            packageConsistency = consistency,
+            packageSource = nodePackageSource,
+            allowlisted = allowlisted,
+            systemPackage = system,
+            launcherPackage = launcher,
+            windowMatched = windowMatched,
+            nodeMatched = nodeMatched,
+            targetMatched = targetMatched,
+            finalStatus = status,
+            reason = reason,
+        )
+    }
 }

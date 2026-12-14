@@ -8,6 +8,7 @@ import android.os.PowerManager
 import android.os.SystemClock
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
+import android.view.accessibility.AccessibilityWindowInfo
 import com.xiyue.adshield.core.AppState
 import com.xiyue.adshield.core.Prefs
 
@@ -69,22 +70,85 @@ class AdAccessibilityService : AccessibilityService() {
         val eventPackage = e.packageName?.toString()
         if (eventPackage == packageName) return
 
-        val root = rootInActiveWindow
-        val rootPackage = root?.packageName?.toString()
+        val eventWindowId = e.windowId
         val source = try {
             e.source
         } catch (ex: Exception) {
             null
         }
+        val sourceWindowId = try {
+            source?.windowId ?: -1
+        } catch (ex: Exception) {
+            -1
+        }
 
-        val relation = when {
-            root == null || rootPackage == null -> "ROOT_UNAVAILABLE"
-            source == null -> {
-                if (eventPackage == rootPackage) "EVENT_SOURCE_UNAVAILABLE"
-                else "EVENT_ROOT_PACKAGE_MISMATCH"
+        // 交互窗口列表：既做诊断，也用来找「事件窗口」对应的根节点
+        val windowInfos = try {
+            windows.orEmpty()
+        } catch (ex: Exception) {
+            emptyList()
+        }
+        val windowSummaries = windowInfos.map { w ->
+            val r = try {
+                w.root
+            } catch (ex: Exception) {
+                null
             }
-            eventPackage == rootPackage -> "EVENT_ROOT_PACKAGE_MATCH"
-            else -> "EVENT_ROOT_PACKAGE_MISMATCH"
+            WindowSummary(
+                id = w.id,
+                type = w.type,
+                typeName = windowTypeName(w.type),
+                layer = w.layer,
+                active = w.isActive,
+                focused = w.isFocused,
+                rootPackage = try {
+                    r?.packageName?.toString()
+                } catch (ex: Exception) {
+                    null
+                },
+                rootAvailable = r != null,
+            )
+        }
+
+        val eventWindow = windowInfos.firstOrNull { it.id == eventWindowId }
+        val selectedWindowId = eventWindow?.id ?: -1
+        val selectedRoot = try {
+            eventWindow?.root
+        } catch (ex: Exception) {
+            null
+        }
+        val activeRoot = rootInActiveWindow
+        val rootWindowId = try {
+            selectedRoot?.windowId ?: -1
+        } catch (ex: Exception) {
+            -1
+        }
+        val activeWindowId = try {
+            activeRoot?.windowId ?: -1
+        } catch (ex: Exception) {
+            -1
+        }
+
+        var relation = when {
+            eventWindow == null -> "EVENT_WINDOW_NOT_FOUND"
+            selectedRoot == null -> "WINDOW_ROOT_UNAVAILABLE"
+            rootWindowId != eventWindowId -> "EVENT_ROOT_MISMATCH"
+            else -> "EVENT_WINDOW_FOUND"
+        }
+        if (activeWindowId != -1 && activeWindowId != eventWindowId) {
+            relation += "|ACTIVE_WINDOW_DIFFERENT"
+        }
+        if (sourceWindowId != -1 && sourceWindowId != eventWindowId) {
+            relation += "|SOURCE_WINDOW_MISMATCH"
+        }
+        if (sourceWindowId == eventWindowId) {
+            relation += "|SOURCE_WINDOW_MATCH"
+        }
+
+        val rootPackage = try {
+            selectedRoot?.packageName?.toString()
+        } catch (ex: Exception) {
+            null
         }
 
         val excluded = Prefs.excludedPackages()
@@ -92,35 +156,50 @@ class AdAccessibilityService : AccessibilityService() {
         val dryRun = Prefs.skipDryRun()
         val diagnosticMode = Prefs.diagnosticMode()
 
-        val candidates = if (root != null && rootPackage != null) {
-            RuleEngine.collect(root, eventPackage, excluded, autoClickApps)
+        // 只扫描事件窗口的根节点；事件窗口不可读时报 UNKNOWN，绝不拿别的窗口顶替
+        val outcome = if (selectedRoot != null) {
+            RuleEngine.collect(selectedRoot, rootPackage ?: eventPackage, excluded, autoClickApps)
         } else {
-            emptyList()
+            RuleEngine.ScanOutcome(emptyList(), 0, 0, 0, false, "")
         }
+        val candidates = outcome.candidates
 
-        // 没有任何候选、也不是包名不一致的情况，就不打日志（避免刷屏）
-        if (candidates.isEmpty() && relation == "EVENT_ROOT_PACKAGE_MATCH") return
-        if (candidates.isEmpty() && root == null && source == null) return
+        if (candidates.isEmpty() && relation.startsWith("EVENT_WINDOW_FOUND") && !outcome.scanTruncated) {
+            return
+        }
 
         val best = candidates.firstOrNull { c ->
             c.decision.rule.strength == RuleStrength.STRONG &&
-                c.decision.autoClick &&
                 c.visible &&
                 c.target != null &&
                 c.target.isEnabled &&
-                c.target.isVisibleToUser &&
-                c.target.packageName?.toString() == c.nodePackage
+                c.target.isVisibleToUser
         }
 
-        val nodePackage = best?.nodePackage ?: candidates.firstOrNull()?.nodePackage
-        val (attribution, attributionReason) =
-            AttributionResolver.classify(eventPackage, rootPackage, nodePackage)
+        val chosen = best ?: candidates.firstOrNull()
+        val actualNodePkg = chosen?.actualNodePackage
+        val allowlisted = actualNodePkg != null && actualNodePkg in autoClickApps
+        val windowMatched = selectedWindowId != -1 && selectedWindowId == eventWindowId && rootWindowId == eventWindowId
+        val nodeMatched = chosen != null && actualNodePkg != null && actualNodePkg == rootPackage
+        val targetMatched = chosen?.target != null &&
+            chosen.target.packageName?.toString() == actualNodePkg
+
+        val attr = AttributionResolver.classify(
+            eventPackage = eventPackage,
+            rootPackage = rootPackage,
+            actualNodePackage = actualNodePkg,
+            nodePackageSource = chosen?.packageSource ?: PackageSource.UNAVAILABLE,
+            allowlisted = allowlisted,
+            windowMatched = windowMatched,
+            nodeMatched = nodeMatched,
+            targetMatched = targetMatched,
+        )
 
         val now = SystemClock.uptimeMillis()
         val signature = listOf(
-            eventPackage, rootPackage, nodePackage,
-            best?.decision?.rule?.id ?: candidates.firstOrNull()?.decision?.rule?.id ?: "none",
-            attribution.name
+            eventPackage, rootPackage, actualNodePkg,
+            chosen?.decision?.rule?.id ?: "none",
+            attr.finalStatus.name, relation
         ).joinToString("|")
         if (eventPackage == lastPackage && signature == lastSignature && now - lastActionAt < 1500) return
 
@@ -129,32 +208,34 @@ class AdAccessibilityService : AccessibilityService() {
         var reason = "没有可点击的强匹配"
 
         if (best != null) {
-            when {
-                !AttributionResolver.canAutoClick(attribution) -> {
-                    decision = "ATTRIBUTION_" + attribution.name
-                    reason = attributionReason + "：禁止点击"
+            val blockedReason = when {
+                attr.finalStatus == AttributionStatus.MISMATCH -> "PACKAGE_MISMATCH"
+                attr.finalStatus == AttributionStatus.UNKNOWN -> "ATTRIBUTION_UNKNOWN"
+                attr.finalStatus == AttributionStatus.SYSTEM_PACKAGE ||
+                    attr.finalStatus == AttributionStatus.LAUNCHER_PACKAGE -> "WINDOW_NOT_TARGET"
+                !allowlisted -> "PACKAGE_NOT_ALLOWED"
+                !windowMatched -> "WINDOW_MISMATCH"
+                !nodeMatched -> "NODE_PACKAGE_MISMATCH"
+                !targetMatched -> "TARGET_PACKAGE_MISMATCH"
+                else -> null
+            }
+            if (blockedReason != null) {
+                decision = blockedReason
+                reason = attr.reason
+            } else if (diagnosticMode || dryRun) {
+                decision = "DRY_RUN_WOULD_CLICK"
+                actionTaken = if (diagnosticMode) "未执行（诊断优先模式）" else "未执行（Dry Run）"
+                reason = if (diagnosticMode) "满足条件，但诊断优先模式暂停了真实点击"
+                else "满足条件，但 Dry Run 开启"
+            } else {
+                val ok = try {
+                    best.target!!.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+                } catch (ex: Exception) {
+                    false
                 }
-                diagnosticMode -> {
-                    decision = "DRY_RUN_WOULD_CLICK"
-                    actionTaken = "未执行（诊断优先模式）"
-                    reason = "满足条件，但诊断优先模式暂停了真实点击"
-                }
-                dryRun -> {
-                    decision = "DRY_RUN_WOULD_CLICK"
-                    actionTaken = "未执行（Dry Run）"
-                    reason = "满足条件，但 Dry Run 开启"
-                }
-                else -> {
-                    val ok = try {
-                        best.target!!.performAction(AccessibilityNodeInfo.ACTION_CLICK)
-                    } catch (ex: Exception) {
-                        false
-                    }
-                    decision = if (ok) "CLICK_SUCCESS" else "CLICK_FAILED"
-                    actionTaken = if (ok) "已点击" else "点击失败"
-                    reason = best.decision.reason
-                    if (!ok) reason = "点击失败（节点失效或不可点）"
-                }
+                decision = if (ok) "CLICK_SUCCESS" else "CLICK_FAILED"
+                actionTaken = if (ok) "已点击" else "点击失败"
+                reason = if (ok) best.decision.reason else "点击失败（节点失效或不可点）"
             }
         } else if (candidates.isNotEmpty()) {
             val strong = candidates.firstOrNull { it.decision.rule.strength == RuleStrength.STRONG }
@@ -166,47 +247,89 @@ class AdAccessibilityService : AccessibilityService() {
                 reason = candidates.first().decision.reason
             }
         } else {
-            decision = when (relation) {
-                "EVENT_ROOT_PACKAGE_MISMATCH" -> "PACKAGE_MISMATCH"
-                "ROOT_UNAVAILABLE" -> "ROOT_UNAVAILABLE"
+            decision = when {
+                relation.startsWith("EVENT_WINDOW_NOT_FOUND") -> "EVENT_WINDOW_NOT_FOUND"
+                relation.startsWith("WINDOW_ROOT_UNAVAILABLE") -> "ROOT_UNAVAILABLE"
+                outcome.scanTruncated -> "SCAN_TRUNCATED"
                 else -> "NO_CANDIDATE"
             }
-            reason = when (relation) {
-                "EVENT_ROOT_PACKAGE_MISMATCH" -> "事件包名与根节点包名不一致，未扫描到候选"
-                "ROOT_UNAVAILABLE" -> "当前没有可读取的根节点"
+            reason = when {
+                relation.startsWith("EVENT_WINDOW_NOT_FOUND") -> "事件窗口不在可访问窗口列表中"
+                relation.startsWith("WINDOW_ROOT_UNAVAILABLE") -> "事件窗口没有可读取的根节点"
+                outcome.scanTruncated -> outcome.truncationReason
                 else -> "未扫描到候选"
             }
         }
 
-        val windows = collectWindows()
-        val diagnostic = AccessibilityDiagnostic(
-            time = System.currentTimeMillis(),
-            eventType = eventTypeName(e.eventType),
-            eventPackage = eventPackage,
-            rootPackage = rootPackage,
-            eventSourceAvailable = source != null,
-            eventSourcePackage = source?.packageName?.toString(),
-            eventSourceText = source?.text?.toString(),
-            eventSourceViewId = source?.viewIdResourceName,
-            relation = relation,
-            attribution = attribution.name,
-            attributionReason = attributionReason,
-            windows = windows,
-            candidates = candidates.map { it.toSummary() },
-            decision = decision,
-            actionTaken = actionTaken,
-            reason = reason,
+        AppState.pushDiagnostic(
+            AccessibilityDiagnostic(
+                time = System.currentTimeMillis(),
+                eventType = eventTypeName(e.eventType),
+                eventPackage = eventPackage,
+                rootPackage = rootPackage,
+                eventWindowId = eventWindowId,
+                eventSourceAvailable = source != null,
+                eventSourcePackage = try {
+                    source?.packageName?.toString()
+                } catch (ex: Exception) {
+                    null
+                },
+                eventSourceWindowId = sourceWindowId,
+                eventSourceText = try {
+                    source?.text?.toString()
+                } catch (ex: Exception) {
+                    null
+                },
+                eventSourceViewId = try {
+                    source?.viewIdResourceName
+                } catch (ex: Exception) {
+                    null
+                },
+                eventSourceClassName = try {
+                    source?.className?.toString()
+                } catch (ex: Exception) {
+                    null
+                },
+                eventSourceVisible = try {
+                    source?.isVisibleToUser ?: false
+                } catch (ex: Exception) {
+                    false
+                },
+                eventSourceClickable = try {
+                    source?.isClickable ?: false
+                } catch (ex: Exception) {
+                    false
+                },
+                eventSourceEnabled = try {
+                    source?.isEnabled ?: false
+                } catch (ex: Exception) {
+                    false
+                },
+                rootWindowId = rootWindowId,
+                selectedWindowId = selectedWindowId,
+                windowRelation = relation,
+                attribution = attr.finalStatus.name,
+                attributionReason = attr.reason,
+                windows = windowSummaries,
+                candidates = candidates.map { it.toSummary() },
+                visitedNodes = outcome.visitedNodes,
+                strongCandidateCount = outcome.strongCount,
+                weakCandidateCount = outcome.weakCount,
+                displayedCandidateCount = candidates.size,
+                scanTruncated = outcome.scanTruncated,
+                truncationReason = outcome.truncationReason,
+                decision = decision,
+                actionTaken = actionTaken,
+                reason = reason,
+            )
         )
-        AppState.pushDiagnostic(diagnostic)
 
-        // 用户可见的「最近动作」仍记录候选信息
-        val primary = candidates.firstOrNull()
-        if (primary != null) {
+        if (chosen != null) {
             AppState.pushSkip(
-                pkg = best?.nodePackage ?: nodePackage ?: (eventPackage ?: "unknown"),
-                ruleId = primary.decision.rule.id,
-                label = primary.decision.label,
-                viewId = primary.viewId ?: "",
+                pkg = chosen.actualNodePackage ?: rootPackage ?: (eventPackage ?: "unknown"),
+                ruleId = chosen.decision.rule.id,
+                label = chosen.decision.label,
+                viewId = chosen.viewId ?: "",
                 clicked = decision == "CLICK_SUCCESS",
                 reason = reason,
             )
@@ -217,25 +340,13 @@ class AdAccessibilityService : AccessibilityService() {
         lastPackage = eventPackage
     }
 
-    private fun collectWindows(): List<WindowSummary> {
-        return try {
-            windows.orEmpty().map { w ->
-                WindowSummary(
-                    id = w.id,
-                    type = w.type,
-                    layer = w.layer,
-                    active = w.isActive,
-                    focused = w.isFocused,
-                    rootPackage = try {
-                        w.root?.packageName?.toString()
-                    } catch (ex: Exception) {
-                        null
-                    },
-                )
-            }
-        } catch (ex: Exception) {
-            emptyList()
-        }
+    private fun windowTypeName(type: Int): String = when (type) {
+        AccessibilityWindowInfo.TYPE_APPLICATION -> "APPLICATION"
+        AccessibilityWindowInfo.TYPE_INPUT_METHOD -> "INPUT_METHOD"
+        AccessibilityWindowInfo.TYPE_SYSTEM -> "SYSTEM"
+        AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY -> "ACCESSIBILITY_OVERLAY"
+        AccessibilityWindowInfo.TYPE_MAGNIFICATION_OVERLAY -> "MAGNIFICATION_OVERLAY"
+        else -> "TYPE_$type"
     }
 
     private fun eventTypeName(type: Int): String = when (type) {
