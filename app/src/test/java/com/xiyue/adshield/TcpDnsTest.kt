@@ -152,9 +152,13 @@ class TcpDnsTest {
         val query = sampleQuery(0x4242)
         responder.onPacket(client, port, 1001L, iss + 1, TcpFlags.ACK or TcpFlags.PSH, frameDns(query))
         assertTrue(sent.size >= 2)
-        val respPkt = sent.last()
-        val respIp = Ip4.parse(respPkt)!!
-        val resp = Tcp.parse(respPkt, respIp.headerLength, respIp.totalLength)!!
+        // 应答器可能先发 PSH 数据段再补一个纯 ACK；找带载荷的那一段
+        val dataSegments = sent.drop(1).mapNotNull { pkt ->
+            val ip = Ip4.parse(pkt) ?: return@mapNotNull null
+            Tcp.parse(pkt, ip.headerLength, ip.totalLength)
+        }.filter { it.payload.isNotEmpty() }
+        assertTrue(dataSegments.isNotEmpty())
+        val resp = dataSegments.first()
         assertEquals(53, resp.srcPort)
         assertEquals(port, resp.dstPort)
         assertEquals(iss + 1, resp.seq)
