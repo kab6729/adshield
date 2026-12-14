@@ -61,6 +61,8 @@ data class AccessibilityDiagnostic(
     val rootWindowId: Int,
     val selectedWindowId: Int,
     val windowRelation: String,
+    val sourceWindowMatched: Boolean,
+    val windowTypeAllowed: Boolean,
     val attribution: String,
     val attributionReason: String,
     val windows: List<WindowSummary>,
@@ -68,8 +70,10 @@ data class AccessibilityDiagnostic(
     val visitedNodes: Int,
     val strongCandidateCount: Int,
     val weakCandidateCount: Int,
+    val displayedStrongCount: Int,
     val displayedCandidateCount: Int,
     val scanTruncated: Boolean,
+    val truncationCode: String,
     val truncationReason: String,
     val decision: String,
     val actionTaken: String,
@@ -96,6 +100,7 @@ class AttributionResult(
     val systemPackage: Boolean,
     val launcherPackage: Boolean,
     val windowMatched: Boolean,
+    val windowTypeAllowed: Boolean,
     val nodeMatched: Boolean,
     val targetMatched: Boolean,
     val finalStatus: AttributionStatus,
@@ -106,10 +111,14 @@ class AttributionResult(
         finalStatus == AttributionStatus.ALLOWLISTED_PACKAGE &&
             packageConsistency == "CONSISTENT" &&
             packageSource == PackageSource.NODE_REPORTED &&
-            allowlisted && windowMatched && nodeMatched && targetMatched
+            allowlisted && windowMatched && windowTypeAllowed && nodeMatched && targetMatched
 }
 
 object AttributionResolver {
+
+    /** 自动点击只允许 TYPE_APPLICATION 窗口；系统/输入法/悬浮层一律禁止。 */
+    fun isWindowTypeAllowed(type: Int): Boolean =
+        type == android.view.accessibility.AccessibilityWindowInfo.TYPE_APPLICATION
 
     private val SYSTEM_PACKAGES = setOf(
         "android", "com.android.systemui", "com.android.settings",
@@ -123,6 +132,7 @@ object AttributionResolver {
         nodePackageSource: PackageSource,
         allowlisted: Boolean,
         windowMatched: Boolean,
+        windowTypeAllowed: Boolean = true,
         nodeMatched: Boolean,
         targetMatched: Boolean,
     ): AttributionResult {
@@ -153,8 +163,8 @@ object AttributionResolver {
             AttributionStatus.LAUNCHER_PACKAGE -> "桌面窗口（按包名启发式判断），不是广告目标应用"
             AttributionStatus.PACKAGE_CONSISTENT -> "包名一致，但应用未授权自动点击"
             AttributionStatus.ALLOWLISTED_PACKAGE ->
-                if (windowMatched && nodeMatched && targetMatched) "包名一致且在白名单内"
-                else "包名一致且在白名单内，但窗口/节点/目标校验未通过"
+                if (windowMatched && windowTypeAllowed && nodeMatched && targetMatched) "包名一致且在白名单内"
+                else "包名一致且在白名单内，但窗口类型/窗口/节点/目标校验未通过"
         }
 
         return AttributionResult(
@@ -164,6 +174,7 @@ object AttributionResolver {
             systemPackage = system,
             launcherPackage = launcher,
             windowMatched = windowMatched,
+            windowTypeAllowed = windowTypeAllowed,
             nodeMatched = nodeMatched,
             targetMatched = targetMatched,
             finalStatus = status,

@@ -72,12 +72,42 @@ object RuleEngine {
 
     class ScanOutcome(
         val candidates: List<Candidate>,
+        /** 独立于 UI 候选上限选出的「满足全部条件、可以点击」的强匹配 */
+        val bestClickable: Candidate?,
         val visitedNodes: Int,
         val strongCount: Int,
         val weakCount: Int,
+        val displayedStrongCount: Int,
         val scanTruncated: Boolean,
+        val truncationCode: String,
         val truncationReason: String,
     )
+
+    /** 纯逻辑：某个候选是否达到「可以点击」的全部条件（不含窗口/归属校验）。 */
+    fun isClickEligible(
+        strongRule: Boolean,
+        clickAction: Boolean,
+        allowlisted: Boolean,
+        nodeReported: Boolean,
+        visible: Boolean,
+        targetFound: Boolean,
+        targetEnabled: Boolean,
+        targetVisible: Boolean,
+    ): Boolean =
+        strongRule && clickAction && allowlisted && nodeReported &&
+            visible && targetFound && targetEnabled && targetVisible
+
+    /** 纯逻辑：扫描截断判定，只有预算耗尽且还有待处理节点才算截断。 */
+    fun truncationCode(
+        visited: Int,
+        maxNodes: Int,
+        queueNotEmpty: Boolean,
+        depthTruncated: Boolean,
+    ): String = when {
+        visited >= maxNodes && queueNotEmpty -> "NODE_BUDGET_EXHAUSTED"
+        depthTruncated -> "MAX_DEPTH_EXCEEDED"
+        else -> "SCAN_COMPLETE"
+    }
 
     fun decide(
         packageName: String,
@@ -132,6 +162,7 @@ object RuleEngine {
         var weakCount = 0
         var visited = 0
         var depthTruncated = false
+        var bestClickable: Candidate? = null
 
         val queue = ArrayDeque<Pair<AccessibilityNodeInfo, Int>>()
         queue.add(root to 0)
@@ -200,6 +231,19 @@ object RuleEngine {
 
                         if (decision.rule.strength == RuleStrength.STRONG) {
                             strongCount++
+                            if (bestClickable == null && isClickEligible(
+                                    strongRule = true,
+                                    clickAction = decision.rule.action == RuleAction.CLICK,
+                                    allowlisted = decision.autoClick,
+                                    nodeReported = source == PackageSource.NODE_REPORTED,
+                                    visible = visible,
+                                    targetFound = target != null,
+                                    targetEnabled = target?.isEnabled == true,
+                                    targetVisible = target?.isVisibleToUser == true,
+                                )
+                            ) {
+                                bestClickable = candidate
+                            }
                             if (strongList.size < MAX_CANDIDATES) strongList.add(candidate)
                         } else {
                             weakCount++
@@ -219,11 +263,12 @@ object RuleEngine {
             }
         }
 
-        val truncated = visited >= MAX_NODES || depthTruncated
-        val reason = when {
-            visited >= MAX_NODES -> "达到节点扫描上限 ${MAX_NODES}，后面可能还有未扫到的节点"
-            depthTruncated -> "超过最大深度 ${MAX_DEPTH}，深层子树未扫描"
-            else -> ""
+        val code = truncationCode(visited, MAX_NODES, queue.isNotEmpty(), depthTruncated)
+        val truncated = code != "SCAN_COMPLETE"
+        val reason = when (code) {
+            "NODE_BUDGET_EXHAUSTED" -> "达到节点扫描上限 ${MAX_NODES}，队列里还有未扫到的节点"
+            "MAX_DEPTH_EXCEEDED" -> "超过最大深度 ${MAX_DEPTH}，深层子树未扫描"
+            else -> "扫描完成，未截断"
         }
 
         val combined = ArrayList<Candidate>(strongList)
@@ -234,10 +279,13 @@ object RuleEngine {
 
         return ScanOutcome(
             candidates = combined,
+            bestClickable = bestClickable,
             visitedNodes = visited,
             strongCount = strongCount,
             weakCount = weakCount,
+            displayedStrongCount = strongList.size,
             scanTruncated = truncated,
+            truncationCode = code,
             truncationReason = reason,
         )
     }

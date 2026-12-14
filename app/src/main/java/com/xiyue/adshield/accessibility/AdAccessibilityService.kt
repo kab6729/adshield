@@ -160,7 +160,7 @@ class AdAccessibilityService : AccessibilityService() {
         val outcome = if (selectedRoot != null) {
             RuleEngine.collect(selectedRoot, rootPackage ?: eventPackage, excluded, autoClickApps)
         } else {
-            RuleEngine.ScanOutcome(emptyList(), 0, 0, 0, false, "")
+            RuleEngine.ScanOutcome(emptyList(), null, 0, 0, 0, 0, false, "SCAN_COMPLETE", "")
         }
         val candidates = outcome.candidates
 
@@ -168,18 +168,15 @@ class AdAccessibilityService : AccessibilityService() {
             return
         }
 
-        val best = candidates.firstOrNull { c ->
-            c.decision.rule.strength == RuleStrength.STRONG &&
-                c.visible &&
-                c.target != null &&
-                c.target.isEnabled &&
-                c.target.isVisibleToUser
-        }
+        // 点击候选来自扫描期间的独立判断，不受 20 条 UI 候选上限影响
+        val best = outcome.bestClickable
 
         val chosen = best ?: candidates.firstOrNull()
         val actualNodePkg = chosen?.actualNodePackage
         val allowlisted = actualNodePkg != null && actualNodePkg in autoClickApps
         val windowMatched = selectedWindowId != -1 && selectedWindowId == eventWindowId && rootWindowId == eventWindowId
+        val sourceWindowMatched = source == null || sourceWindowId == eventWindowId
+        val windowTypeAllowed = AttributionResolver.isWindowTypeAllowed(eventWindow?.type ?: -1)
         val nodeMatched = chosen != null && actualNodePkg != null && actualNodePkg == rootPackage
         val targetMatched = chosen?.target != null &&
             chosen.target.packageName?.toString() == actualNodePkg
@@ -191,6 +188,7 @@ class AdAccessibilityService : AccessibilityService() {
             nodePackageSource = chosen?.packageSource ?: PackageSource.UNAVAILABLE,
             allowlisted = allowlisted,
             windowMatched = windowMatched,
+            windowTypeAllowed = windowTypeAllowed,
             nodeMatched = nodeMatched,
             targetMatched = targetMatched,
         )
@@ -214,7 +212,9 @@ class AdAccessibilityService : AccessibilityService() {
                 attr.finalStatus == AttributionStatus.SYSTEM_PACKAGE ||
                     attr.finalStatus == AttributionStatus.LAUNCHER_PACKAGE -> "WINDOW_NOT_TARGET"
                 !allowlisted -> "PACKAGE_NOT_ALLOWED"
+                !sourceWindowMatched -> "SOURCE_WINDOW_MISMATCH"
                 !windowMatched -> "WINDOW_MISMATCH"
+                !windowTypeAllowed -> "WINDOW_TYPE_NOT_ALLOWED"
                 !nodeMatched -> "NODE_PACKAGE_MISMATCH"
                 !targetMatched -> "TARGET_PACKAGE_MISMATCH"
                 else -> null
@@ -308,6 +308,8 @@ class AdAccessibilityService : AccessibilityService() {
                 rootWindowId = rootWindowId,
                 selectedWindowId = selectedWindowId,
                 windowRelation = relation,
+                sourceWindowMatched = sourceWindowMatched,
+                windowTypeAllowed = windowTypeAllowed,
                 attribution = attr.finalStatus.name,
                 attributionReason = attr.reason,
                 windows = windowSummaries,
@@ -315,8 +317,10 @@ class AdAccessibilityService : AccessibilityService() {
                 visitedNodes = outcome.visitedNodes,
                 strongCandidateCount = outcome.strongCount,
                 weakCandidateCount = outcome.weakCount,
+                displayedStrongCount = outcome.displayedStrongCount,
                 displayedCandidateCount = candidates.size,
                 scanTruncated = outcome.scanTruncated,
+                truncationCode = outcome.truncationCode,
                 truncationReason = outcome.truncationReason,
                 decision = decision,
                 actionTaken = actionTaken,

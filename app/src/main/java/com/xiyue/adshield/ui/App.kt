@@ -493,7 +493,9 @@ private fun SkipScreen() {
                         style = MaterialTheme.typography.bodySmall
                     )
                     Text(
-                        "关系 " + d.windowRelation,
+                        "关系 " + d.windowRelation +
+                            " · 来源窗口匹配=" + d.sourceWindowMatched +
+                            " · 窗口类型允许=" + d.windowTypeAllowed,
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -506,10 +508,13 @@ private fun SkipScreen() {
                         )
                     }
                     Text(
-                        "候选 显示=" + d.displayedCandidateCount +
-                            " 强=" + d.strongCandidateCount + " 弱=" + d.weakCandidateCount +
+                        "已展示候选=" + d.displayedCandidateCount +
+                            " 强候选总数=" + d.strongCandidateCount +
+                            "（展示 " + d.displayedStrongCount + "）" +
+                            " 弱候选总数=" + d.weakCandidateCount +
                             " 扫描节点=" + d.visitedNodes +
-                            if (d.scanTruncated) " · 已截断：" + d.truncationReason else "",
+                            " · " + d.truncationCode +
+                            if (d.scanTruncated) "：" + d.truncationReason else "",
                         style = MaterialTheme.typography.bodySmall,
                         color = if (d.scanTruncated) MaterialTheme.colorScheme.error
                         else MaterialTheme.colorScheme.onSurfaceVariant
