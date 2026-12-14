@@ -231,7 +231,11 @@ private fun RulesScreen() {
             ) {
                 Text(domain, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
                 TextButton(onClick = {
-                    RuleStore.removeBlocked(context, domain)
+                    if (RuleStore.removeBlocked(context, domain)) {
+                        message = "已删除"
+                    } else {
+                        message = "删除失败：写盘出错了"
+                    }
                     refresh++
                 }) { Text("删") }
             }
@@ -247,7 +251,11 @@ private fun RulesScreen() {
                 ) {
                     Text(domain, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
                     TextButton(onClick = {
-                        RuleStore.removeAllowed(context, domain)
+                        if (RuleStore.removeAllowed(context, domain)) {
+                            message = "已删除"
+                        } else {
+                            message = "删除失败：写盘出错了"
+                        }
                         refresh++
                     }) { Text("删") }
                 }

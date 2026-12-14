@@ -151,17 +151,30 @@ object RuleStore {
     }
 
     @Synchronized
-    fun removeBlocked(ctx: Context, domain: String) {
+    fun removeBlocked(ctx: Context, domain: String): Boolean {
+        val snapshot = ArrayList(blockRaw)
         blockRaw.removeAll { it.trim().equals(domain.trim(), ignoreCase = true) }
-        writeAtomic(File(ctx.filesDir, BLOCK_FILE), blockRaw)
+        if (!writeAtomic(File(ctx.filesDir, BLOCK_FILE), blockRaw)) {
+            // 写盘失败就回滚，否则重启后删掉的规则会自己回来
+            blockRaw = snapshot
+            rebuild()
+            return false
+        }
         rebuild()
+        return true
     }
 
     @Synchronized
-    fun removeAllowed(ctx: Context, domain: String) {
+    fun removeAllowed(ctx: Context, domain: String): Boolean {
+        val snapshot = ArrayList(allowRaw)
         allowRaw.removeAll { it.trim().equals(domain.trim(), ignoreCase = true) }
-        writeAtomic(File(ctx.filesDir, ALLOW_FILE), allowRaw)
+        if (!writeAtomic(File(ctx.filesDir, ALLOW_FILE), allowRaw)) {
+            allowRaw = snapshot
+            rebuild()
+            return false
+        }
         rebuild()
+        return true
     }
 
     fun blockedList(): List<String> = blocked.toSortedList().take(500)

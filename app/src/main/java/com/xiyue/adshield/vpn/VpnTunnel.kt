@@ -114,6 +114,7 @@ class VpnTunnel(
         if (udp.destPort != 53) return
 
         val query = udp.payload
+        if (!Dns.isQuery(query)) return
         val name = Dns.questionName(query)
 
         if (name != null && RuleStore.isBlocked(name)) {

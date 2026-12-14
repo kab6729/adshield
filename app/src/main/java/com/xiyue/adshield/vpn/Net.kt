@@ -236,12 +236,18 @@ object Dns {
         }
 
         if (!terminated) return null
+        // 线上编码长度包含最后的根标签 0 字节
+        if (nameLength + 1 > MAX_NAME) return null
         if (sb.isEmpty()) return null
         if (i + 4 > buf.size) return null
         return Question(sb.toString().lowercase(), i + 4)
     }
 
     fun questionName(query: ByteArray): String? = parseQuestion(query)?.name
+
+    /** 只有 QR=0 的才是查询；QR=1 的包走到这里说明成环了。 */
+    fun isQuery(buf: ByteArray): Boolean =
+        buf.size >= HEADER_SIZE && (buf[2].toInt() and 0x80) == 0
 
     fun servfail(query: ByteArray): ByteArray? = errorResponse(query, 2)
 
