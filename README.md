@@ -43,6 +43,7 @@ gradle :app:assembleDebug
 
 ## 验收清单
 
+- [ ] CI 里 3 组单元测试全绿（域名边界、DNS 报文、IP/UDP 组包）
 - [ ] 开关打开后，通知栏出现常驻通知，首页显示「DNS 过滤运行中」
 - [ ] `dig ad.doubleclick.net`（或浏览器访问）解析失败
 - [ ] `baidu.com` / `github.com` 正常打开
