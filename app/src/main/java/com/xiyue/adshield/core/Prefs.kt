@@ -10,6 +10,8 @@ object Prefs {
     private const val KEY_TOTAL = "total_blocked"
     private const val KEY_DAY = "day"
     private const val KEY_DAY_COUNT = "day_count"
+    private const val KEY_SKIP = "skip_enabled"
+    private const val KEY_DRY = "skip_dry_run"
 
     private lateinit var sp: SharedPreferences
 
@@ -24,6 +26,19 @@ object Prefs {
     }
 
     fun upstream(): String = sp.getString(KEY_UPSTREAM, "223.5.5.5") ?: "223.5.5.5"
+
+    fun skipEnabled(): Boolean = sp.getBoolean(KEY_SKIP, true)
+
+    fun setSkipEnabled(value: Boolean) {
+        sp.edit().putBoolean(KEY_SKIP, value).apply()
+    }
+
+    /** 只记录匹配结果、不真的点击，用来验证规则。 */
+    fun skipDryRun(): Boolean = sp.getBoolean(KEY_DRY, false)
+
+    fun setSkipDryRun(value: Boolean) {
+        sp.edit().putBoolean(KEY_DRY, value).apply()
+    }
 
     /** 只接受合法 IPv4；返回 false 让 UI 提示，而不是悄悄存进去一个坏地址。 */
     fun setUpstream(host: String): Boolean {

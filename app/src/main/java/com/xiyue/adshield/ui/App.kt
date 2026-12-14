@@ -24,6 +24,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -36,6 +37,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import android.content.Intent
+import android.provider.Settings
+import com.xiyue.adshield.accessibility.AdAccessibilityService
 import com.xiyue.adshield.core.AppState
 import com.xiyue.adshield.core.Prefs
 import com.xiyue.adshield.core.ProtectionStatus
@@ -44,8 +48,9 @@ import com.xiyue.adshield.core.RuleStore
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlinx.coroutines.delay
 
-private val TABS = listOf("首页", "规则", "统计", "设置")
+private val TABS = listOf("首页", "规则", "统计", "跳过", "设置")
 
 @Composable
 fun App(onToggle: (Boolean) -> Unit) {
@@ -70,6 +75,7 @@ fun App(onToggle: (Boolean) -> Unit) {
                 0 -> DashboardScreen(onToggle)
                 1 -> RulesScreen()
                 2 -> StatsScreen()
+                3 -> SkipScreen()
                 else -> SettingsScreen()
             }
         }
@@ -303,6 +309,129 @@ private fun StatsScreen() {
                 )
             }
             HorizontalDivider()
+        }
+    }
+}
+
+@Composable
+private fun SkipScreen() {
+    val context = LocalContext.current
+    var enabled by remember { mutableStateOf(Prefs.skipEnabled()) }
+    var dryRun by remember { mutableStateOf(Prefs.skipDryRun()) }
+    var serviceOn by remember { mutableStateOf(AdAccessibilityService.isEnabled(context)) }
+    val recent by AppState.skipRecent.collectAsState()
+
+    LaunchedEffect(Unit) {
+        while (true) {
+            serviceOn = AdAccessibilityService.isEnabled(context)
+            delay(1500)
+        }
+    }
+
+    Column(
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Text("跳过广告", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+        Text(
+            if (serviceOn) "无障碍服务已开启" else "无障碍服务未开启，点了也不会生效",
+            style = MaterialTheme.typography.bodyMedium,
+            color = if (serviceOn) MaterialTheme.colorScheme.onSurfaceVariant
+            else MaterialTheme.colorScheme.error
+        )
+
+        if (!serviceOn) {
+            Button(onClick = {
+                val intent = Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
+                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                context.startActivity(intent)
+            }) { Text("去开启无障碍") }
+            Text(
+                "路径：设置 → 无障碍 → 已安装的服务 → 汐屿。侧载的 App 可能要先在应用信息里允许「受限设置」。",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+
+        Card(Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text("自动跳过", style = MaterialTheme.typography.titleSmall)
+                        Text(
+                            "只点「跳过 / 关闭」这类按钮",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(checked = enabled, onCheckedChange = {
+                        enabled = it
+                        Prefs.setSkipEnabled(it)
+                    })
+                }
+                HorizontalDivider()
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text("只记录不点击", style = MaterialTheme.typography.titleSmall)
+                        Text(
+                            "先跑几天看看会点哪里，确认没问题再关掉",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(checked = dryRun, onCheckedChange = {
+                        dryRun = it
+                        Prefs.setSkipDryRun(it)
+                    })
+                }
+            }
+        }
+
+        Text("安全边界", style = MaterialTheme.typography.titleMedium)
+        Text(
+            "支付、购买、确认、授权、下载、领取这类按钮永远不会被点。" +
+                "规则只认「跳过 / 关闭」这几个标签，认不出来就不动。",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+
+        Text("最近动作", style = MaterialTheme.typography.titleMedium)
+        if (recent.isEmpty()) {
+            Text(
+                "还没有记录。去开个带开屏广告的 App 试试。",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        } else {
+            recent.forEach { entry ->
+                Row(
+                    Modifier.fillMaxWidth().padding(vertical = 5.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text(entry.pkg, style = MaterialTheme.typography.bodySmall)
+                        Text(
+                            (if (entry.clicked) "点掉了「" else "命中「") + entry.label + "」",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Text(
+                        formatTime(entry.ts),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                HorizontalDivider()
+            }
         }
     }
 }

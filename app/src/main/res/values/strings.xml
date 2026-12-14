@@ -3,4 +3,5 @@
     <string name="app_name">汐屿</string>
     <string name="notification_title">汐屿 · 正在拦截</string>
     <string name="notification_text">DNS 过滤已开启</string>
+    <string name="accessibility_desc">只在界面出现「跳过 / 关闭」这类广告按钮时替你点一下。不会点击支付、购买、确认、授权等按钮。</string>
 </resources>

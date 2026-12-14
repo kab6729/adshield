@@ -20,6 +20,9 @@ object AppState {
     val dropped = MutableStateFlow(0L)
     val ruleCount = MutableStateFlow(0)
 
+    val skipConnected = MutableStateFlow(false)
+    val skipRecent = MutableStateFlow<List<SkipEntry>>(emptyList())
+
     val lastDomain = MutableStateFlow("")
     val recent = MutableStateFlow<List<Pair<String, Long>>>(emptyList())
     val logVersion = MutableStateFlow(0)
@@ -40,6 +43,24 @@ object AppState {
                 list
             }
             logVersion.update { it + 1 }
+        }
+    }
+
+    data class SkipEntry(
+        val pkg: String,
+        val label: String,
+        val clicked: Boolean,
+        val ts: Long,
+    )
+
+    /** 无障碍点掉的广告按钮，只留最近 100 条。 */
+    fun pushSkip(pkg: String, label: String, clicked: Boolean) {
+        synchronized(logLock) {
+            val list = ArrayList<SkipEntry>(skipRecent.value.size + 1)
+            list.add(SkipEntry(pkg, label, clicked, System.currentTimeMillis()))
+            list.addAll(skipRecent.value)
+            if (list.size > 100) list.subList(100, list.size).clear()
+            skipRecent.value = list
         }
     }
 

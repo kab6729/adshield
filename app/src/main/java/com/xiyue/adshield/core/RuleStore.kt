@@ -75,17 +75,47 @@ object RuleStore {
         val dir = ctx.filesDir
         val bf = File(dir, BLOCK_FILE)
         val af = File(dir, ALLOW_FILE)
-        blockRaw = if (bf.exists()) readLinesSafe(bf) else SEED.toMutableList()
-        if (!bf.exists()) writeAtomic(bf, blockRaw)
-        allowRaw = if (af.exists()) readLinesSafe(af) else ArrayList()
+        blockRaw = loadOrDefault(bf, SEED.toMutableList())
+        allowRaw = loadOrDefault(af, ArrayList())
         rebuild()
     }
 
-    /** 文件读坏了不能让整个规则模块失效。 */
-    private fun readLinesSafe(file: File): MutableList<String> = try {
-        file.readLines().filter { DomainSet.normalize(it) != null }.toMutableList()
-    } catch (e: Exception) {
-        ArrayList()
+    /**
+     * 读规则文件。读不出来（损坏/权限/编码）时：
+     *  1. 把坏文件备份成 .corrupt 留证；
+     *  2. 回到默认规则并原子写回，别让内置黑名单跟着一起失效。
+     */
+    private fun loadOrDefault(file: File, fallback: MutableList<String>): MutableList<String> {
+        if (!file.exists()) {
+            writeAtomic(file, fallback)
+            return fallback
+        }
+        return try {
+            val lines = file.readLines()
+                .filter { DomainSet.normalize(it) != null }
+                .toMutableList()
+            if (lines.isEmpty() && fallback.isNotEmpty()) {
+                // 空文件也视作损坏：可能是上次写盘中途被杀
+                backupCorrupt(file)
+                writeAtomic(file, fallback)
+                fallback
+            } else {
+                lines
+            }
+        } catch (e: Exception) {
+            backupCorrupt(file)
+            writeAtomic(file, fallback)
+            fallback
+        }
+    }
+
+    private fun backupCorrupt(file: File) {
+        try {
+            if (file.exists()) {
+                file.copyTo(File(file.parentFile, file.name + ".corrupt"), overwrite = true)
+            }
+        } catch (ignored: Exception) {
+        }
     }
 
     /**
