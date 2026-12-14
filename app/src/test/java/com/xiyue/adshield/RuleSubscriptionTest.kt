@@ -23,25 +23,24 @@ class RuleSubscriptionTest {
 
     @Test
     fun ignoresEmptyAndInvalidLines() {
-        val text = "
-
-   
-localhost
-not a domain
-0.0.0.0
-# only comment
-bad_domain.com
-::1
-"
+        val text = """
+            localhost
+            not a domain
+            0.0.0.0
+            # only comment
+            bad_domain.com
+            ::1
+        """.trimIndent()
         assertTrue(RuleSubscription.parseDomainList(text).isEmpty())
     }
 
     @Test
     fun deduplicatesAndNormalizes() {
-        val text = "0.0.0.0 Ads.Example.COM
-ads.example.com
-https://ads.example.com/path
-"
+        val text = """
+            0.0.0.0 Ads.Example.COM
+            ads.example.com
+            https://ads.example.com/path
+        """.trimIndent()
         assertEquals(listOf("ads.example.com"), RuleSubscription.parseDomainList(text))
     }
 
