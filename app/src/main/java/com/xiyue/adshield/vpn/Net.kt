@@ -181,6 +181,8 @@ object Dns {
     fun nxdomain(query: ByteArray): ByteArray? = errorResponse(query, 3)
 
     private fun errorResponse(query: ByteArray, rcode: Int): ByteArray? {
+        // 重构时漏了这个长度检查，单元测试当场抓到（ByteArray(3) 会越界）
+        if (query.size < HEADER_SIZE + 5) return null
         val qdCount = ((query[4].toInt() and 0xFF) shl 8) or (query[5].toInt() and 0xFF)
         if (qdCount < 1) return null
 
