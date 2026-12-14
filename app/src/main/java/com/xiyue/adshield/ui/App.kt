@@ -38,6 +38,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.xiyue.adshield.core.AppState
 import com.xiyue.adshield.core.Prefs
+import com.xiyue.adshield.core.ProtectionStatus
 import com.xiyue.adshield.core.RuleStore
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -78,6 +79,7 @@ fun App(onToggle: (Boolean) -> Unit) {
 private fun DashboardScreen(onToggle: (Boolean) -> Unit) {
     val context = LocalContext.current
     val running by AppState.running.collectAsState()
+    val status by AppState.status.collectAsState()
     val today by AppState.todayBlocked.collectAsState()
     val total by AppState.totalBlocked.collectAsState()
     val rules by AppState.ruleCount.collectAsState()
@@ -89,9 +91,18 @@ private fun DashboardScreen(onToggle: (Boolean) -> Unit) {
     ) {
         Text("汐屿", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
         Text(
-            if (running) "DNS 过滤运行中" else "未开启",
+            when (status) {
+                ProtectionStatus.RUNNING -> "DNS 过滤运行中"
+                ProtectionStatus.STARTING -> "正在启动…"
+                ProtectionStatus.ERROR -> "异常退出了，请重新打开开关"
+                ProtectionStatus.STOPPED -> "未开启"
+            },
             style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
+            color = if (status == ProtectionStatus.ERROR) {
+                MaterialTheme.colorScheme.error
+            } else {
+                MaterialTheme.colorScheme.onSurfaceVariant
+            }
         )
 
         Card(Modifier.fillMaxWidth()) {
@@ -269,6 +280,7 @@ private fun StatsScreen() {
 private fun SettingsScreen() {
     var upstream by remember { mutableStateOf(Prefs.upstream()) }
     var saved by remember { mutableStateOf(false) }
+    var invalid by remember { mutableStateOf(false) }
 
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),
@@ -278,19 +290,27 @@ private fun SettingsScreen() {
 
         OutlinedTextField(
             value = upstream,
-            onValueChange = { upstream = it; saved = false },
+            onValueChange = { upstream = it; saved = false; invalid = false },
             label = { Text("上游 DNS") },
             singleLine = true,
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
             modifier = Modifier.fillMaxWidth()
         )
-        Button(onClick = { Prefs.setUpstream(upstream.trim()); saved = true }) {
+        Button(onClick = {
+            val ok = Prefs.setUpstream(upstream)
+            saved = ok
+            invalid = !ok
+        }) {
             Text(if (saved) "已保存" else "保存")
         }
         Text(
-            "默认 223.5.5.5，改完开关一次生效。",
+            when {
+                invalid -> "只会接受 IPv4 地址，例如 223.5.5.5"
+                else -> "默认 223.5.5.5，改完开关一次生效。"
+            },
             style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
+            color = if (invalid) MaterialTheme.colorScheme.error
+            else MaterialTheme.colorScheme.onSurfaceVariant
         )
 
         HorizontalDivider()

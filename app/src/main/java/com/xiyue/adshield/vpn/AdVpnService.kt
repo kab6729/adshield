@@ -16,6 +16,7 @@ import com.xiyue.adshield.MainActivity
 import com.xiyue.adshield.R
 import com.xiyue.adshield.core.AppState
 import com.xiyue.adshield.core.Prefs
+import com.xiyue.adshield.core.ProtectionStatus
 import com.xiyue.adshield.core.RuleStore
 
 class AdVpnService : VpnService() {
@@ -43,7 +44,11 @@ class AdVpnService : VpnService() {
         }
     }
 
+    @Volatile
     private var tunnel: VpnTunnel? = null
+
+    @Volatile
+    private var userStopping = false
 
     override fun onCreate() {
         super.onCreate()
@@ -54,28 +59,49 @@ class AdVpnService : VpnService() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_STOP) {
+            userStopping = true
             shutdown()
             stopSelf()
             return START_NOT_STICKY
         }
 
+        userStopping = false
         startInForeground()
 
-        if (tunnel == null) {
+        // 关键：不能只看 tunnel 是否为 null。线程异常退出后对象还在，但已经死了。
+        val current = tunnel
+        if (current == null || !current.isAlive) {
             val descriptor = configure()
             if (descriptor == null) {
+                AppState.status.value = ProtectionStatus.ERROR
                 stopSelf()
                 return START_NOT_STICKY
             }
-            tunnel = VpnTunnel(this, descriptor).also { it.start() }
+            AppState.status.value = ProtectionStatus.STARTING
+            tunnel = VpnTunnel(this, descriptor).also { t ->
+                t.onExit = { onTunnelExit(t) }
+                t.start()
+            }
         }
         return START_STICKY
+    }
+
+    private fun onTunnelExit(exited: VpnTunnel) {
+        // 线程自己退出了：把引用清掉，下一次 onStartCommand 才能重建
+        if (tunnel === exited) {
+            tunnel = null
+        }
+        AppState.running.value = false
+        if (!userStopping) {
+            // 非用户主动停止：标记异常，UI 上提示重开
+            AppState.status.value = ProtectionStatus.ERROR
+        }
     }
 
     private fun configure(): ParcelFileDescriptor? {
         return try {
             val builder = Builder()
-                .setSession("AdShield")
+                .setSession("汐屿")
                 .addAddress("192.0.2.1", 24)
                 .addDnsServer("192.0.2.2")
                 .addRoute("192.0.2.2", 32)
@@ -134,9 +160,11 @@ class AdVpnService : VpnService() {
         tunnel = null
         running = false
         AppState.running.value = false
+        AppState.status.value = ProtectionStatus.STOPPED
     }
 
     override fun onRevoke() {
+        userStopping = true
         shutdown()
         stopSelf()
         super.onRevoke()

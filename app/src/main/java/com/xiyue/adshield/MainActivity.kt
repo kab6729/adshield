@@ -54,6 +54,8 @@ class MainActivity : ComponentActivity() {
             AdVpnService.stop(this)
             return
         }
+        com.xiyue.adshield.core.AppState.status.value =
+            com.xiyue.adshield.core.ProtectionStatus.STARTING
         val intent = VpnService.prepare(this)
         if (intent != null) {
             vpnPermission.launch(intent)

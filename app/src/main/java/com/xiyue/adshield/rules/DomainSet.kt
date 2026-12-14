@@ -34,8 +34,18 @@ class DomainSet(domains: Collection<String>) {
             d = d.substringBefore('/')
             d = d.substringBefore(':')
             d = d.trimEnd('.')
-            if (d.isEmpty()) return null
+            if (d.isEmpty() || d.length > 253) return null
             if (!d.contains('.')) return null
+
+            // 逐段校验：不允许空段、超长、非法字符、首尾连字符
+            val labels = d.split('.')
+            for (label in labels) {
+                if (label.isEmpty() || label.length > 63) return null
+                if (label.startsWith('-') || label.endsWith('-')) return null
+                for (ch in label) {
+                    if (!(ch in 'a'..'z') && !(ch in '0'..'9') && ch != '-') return null
+                }
+            }
             return d
         }
     }

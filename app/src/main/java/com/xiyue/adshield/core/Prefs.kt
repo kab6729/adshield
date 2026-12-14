@@ -2,6 +2,7 @@ package com.xiyue.adshield.core
 
 import android.content.Context
 import android.content.SharedPreferences
+import com.xiyue.adshield.util.IpValidator
 
 object Prefs {
     private const val NAME = "adshield"
@@ -24,8 +25,12 @@ object Prefs {
 
     fun upstream(): String = sp.getString(KEY_UPSTREAM, "223.5.5.5") ?: "223.5.5.5"
 
-    fun setUpstream(host: String) {
-        sp.edit().putString(KEY_UPSTREAM, host).apply()
+    /** 只接受合法 IPv4；返回 false 让 UI 提示，而不是悄悄存进去一个坏地址。 */
+    fun setUpstream(host: String): Boolean {
+        val h = host.trim()
+        if (!IpValidator.isValidIpv4(h)) return false
+        sp.edit().putString(KEY_UPSTREAM, h).apply()
+        return true
     }
 
     private fun dayKey(): String {
